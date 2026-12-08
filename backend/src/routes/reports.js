@@ -1,0 +1,678 @@
+import express from 'express';
+import Invoice from '../models/Invoice.js';
+import Payment from '../models/Payment.js';
+import Shop from '../models/Shop.js';
+import Product from '../models/Product.js';
+import Beat from '../models/Beat.js';
+import Principal from '../models/Principal.js';
+import { authenticate, requireCompanyScope } from '../middleware/auth.js';
+import { round2 } from '../utils/gstCalculator.js';
+
+const router = express.Router();
+
+router.use(authenticate, requireCompanyScope);
+
+// GET /api/reports/daily
+router.get('/daily', async (req, res, next) => {
+  try {
+    const companyId = req.companyId;
+    const { date, beatId, vehicleId } = req.query;
+
+    const targetDate = date ? new Date(date) : new Date();
+    const startOfDay = new Date(targetDate);
+    startOfDay.setHours(0, 0, 0, 0);
+    const endOfDay = new Date(targetDate);
+    endOfDay.setHours(23, 59, 59, 999);
+
+    const invoiceQuery = {
+      companyId,
+      invoiceDate: { $gte: startOfDay, $lte: endOfDay },
+    };
+    if (beatId) invoiceQuery.beatId = beatId;
+    if (vehicleId) invoiceQuery.vehicleId = vehicleId;
+
+    const paymentQuery = {
+      companyId,
+      paymentDate: { $gte: startOfDay, $lte: endOfDay },
+    };
+
+    const [bills, collections] = await Promise.all([
+      Invoice.find(invoiceQuery)
+        .populate('shopId', 'name gstin')
+        .populate('salesmanId', 'name code')
+        .populate('vehicleId', 'vehicleNumber driverName')
+        .populate('beatId', 'name code')
+        .sort({ invoiceDate: -1 }),
+      Payment.find(paymentQuery)
+        .populate('shopId', 'name')
+        .populate('invoiceId', 'invoiceNumber')
+        .sort({ paymentDate: -1 }),
+    ]);
+
+    // Collection summary by mode
+    const collectionByMode = { Cash: 0, UPI: 0, Bank: 0, Cheque: 0 };
+    let totalCollected = 0;
+    for (const p of collections) {
+      collectionByMode[p.mode] = round2((collectionByMode[p.mode] || 0) + p.amount);
+      totalCollected = round2(totalCollected + p.amount);
+    }
+
+    // Van Loading List aggregated by product (converted into normalized Cases & Loose Units)
+    const vanLoadingMap = new Map();
+    for (const inv of bills) {
+      for (const item of inv.items) {
+        const key = item.productId.toString();
+        const existing = vanLoadingMap.get(key) || {
+          productId: item.productId,
+          productName: item.productName,
+          sku: item.sku,
+          hsnCode: item.hsnCode,
+          unitsPerCase: item.unitsPerCase || 1,
+          totalUnits: 0,
+          totalValue: 0,
+          invoiceCount: 0,
+        };
+        existing.totalUnits += item.totalUnits;
+        existing.totalValue = round2(existing.totalValue + item.totalAmount);
+        existing.invoiceCount += 1;
+        vanLoadingMap.set(key, existing);
+      }
+    }
+
+    const vanLoadingList = Array.from(vanLoadingMap.values()).map((entry) => {
+      const upc = entry.unitsPerCase || 1;
+      return {
+        ...entry,
+        cases: Math.floor(entry.totalUnits / upc),
+        looseUnits: entry.totalUnits % upc,
+      };
+    });
+
+    const totalSalesValue = round2(bills.reduce((sum, b) => sum + b.grandTotal, 0));
+
+    res.json({
+      date: startOfDay.toISOString().slice(0, 10),
+      bills,
+      collections,
+      collectionSummary: {
+        totalCollected,
+        byMode: collectionByMode,
+      },
+      vanLoadingList,
+      summary: {
+        billCount: bills.length,
+        totalSalesValue,
+        totalCollected,
+        totalCasesToLoad: vanLoadingList.reduce((sum, v) => sum + v.cases, 0),
+        totalLooseToLoad: vanLoadingList.reduce((sum, v) => sum + v.looseUnits, 0),
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/reports/gst-summary
+router.get('/gst-summary', async (req, res, next) => {
+  try {
+    const companyId = req.companyId;
+    const { startDate, endDate } = req.query;
+
+    const query = { companyId };
+    if (startDate || endDate) {
+      query.invoiceDate = {};
+      if (startDate) query.invoiceDate.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.invoiceDate.$lte = end;
+      }
+    }
+
+    const invoices = await Invoice.find(query).sort({ invoiceDate: -1 });
+
+    const b2bInvoices = [];
+    const b2cInvoices = [];
+    const hsnAggMap = new Map();
+
+    const gstr3b = {
+      taxableValue: 0,
+      igst: 0,
+      cgst: 0,
+      sgst: 0,
+      totalTax: 0,
+      invoiceValue: 0,
+      intraStateTaxable: 0,
+      interStateTaxable: 0,
+    };
+
+    for (const inv of invoices) {
+      const hasGstin = Boolean(inv.shopGstin && inv.shopGstin.trim().length >= 15);
+      const row = {
+        _id: inv._id,
+        invoiceNumber: inv.invoiceNumber,
+        invoiceDate: inv.invoiceDate,
+        shopName: inv.shopName,
+        shopGstin: inv.shopGstin || 'URP',
+        placeOfSupply: inv.shopStateCode,
+        supplyType: inv.supplyType,
+        taxableValue: inv.subtotal,
+        cgst: inv.cgstTotal,
+        sgst: inv.sgstTotal,
+        igst: inv.igstTotal,
+        totalTax: inv.totalTax,
+        invoiceValue: inv.grandTotal,
+      };
+
+      if (hasGstin) {
+        b2bInvoices.push(row);
+      } else {
+        b2cInvoices.push(row);
+      }
+
+      gstr3b.taxableValue = round2(gstr3b.taxableValue + inv.subtotal);
+      gstr3b.igst = round2(gstr3b.igst + inv.igstTotal);
+      gstr3b.cgst = round2(gstr3b.cgst + inv.cgstTotal);
+      gstr3b.sgst = round2(gstr3b.sgst + inv.sgstTotal);
+      gstr3b.totalTax = round2(gstr3b.totalTax + inv.totalTax);
+      gstr3b.invoiceValue = round2(gstr3b.invoiceValue + inv.grandTotal);
+
+      if (inv.supplyType === 'INTRA_STATE') {
+        gstr3b.intraStateTaxable = round2(gstr3b.intraStateTaxable + inv.subtotal);
+      } else {
+        gstr3b.interStateTaxable = round2(gstr3b.interStateTaxable + inv.subtotal);
+      }
+
+      for (const h of inv.hsnSummary || []) {
+        const key = `${h.hsnCode}_${h.gstRate}`;
+        const existing = hsnAggMap.get(key) || {
+          hsnCode: h.hsnCode,
+          gstRate: h.gstRate,
+          totalQty: 0,
+          taxableValue: 0,
+          cgstAmount: 0,
+          sgstAmount: 0,
+          igstAmount: 0,
+          totalTax: 0,
+        };
+        existing.taxableValue = round2(existing.taxableValue + h.taxableValue);
+        existing.cgstAmount = round2(existing.cgstAmount + h.cgstAmount);
+        existing.sgstAmount = round2(existing.sgstAmount + h.sgstAmount);
+        existing.igstAmount = round2(existing.igstAmount + h.igstAmount);
+        existing.totalTax = round2(existing.totalTax + h.totalTax);
+        hsnAggMap.set(key, existing);
+      }
+
+      for (const item of inv.items || []) {
+        const key = `${item.hsnCode}_${item.gstRate}`;
+        if (hsnAggMap.has(key)) {
+          hsnAggMap.get(key).totalQty += item.totalUnits;
+        }
+      }
+    }
+
+    // Group B2C by GST rate & place of supply
+    const b2cSummaryMap = new Map();
+    for (const inv of invoices) {
+      if (inv.shopGstin && inv.shopGstin.trim().length >= 15) continue;
+      for (const item of inv.items || []) {
+        const key = `${inv.shopStateCode}_${item.gstRate}`;
+        const existing = b2cSummaryMap.get(key) || {
+          placeOfSupply: inv.shopStateCode,
+          supplyType: inv.supplyType,
+          gstRate: item.gstRate,
+          taxableValue: 0,
+          cgst: 0,
+          sgst: 0,
+          igst: 0,
+          totalValue: 0,
+        };
+        existing.taxableValue = round2(existing.taxableValue + item.taxableValue);
+        existing.cgst = round2(existing.cgst + item.cgstAmount);
+        existing.sgst = round2(existing.sgst + item.sgstAmount);
+        existing.igst = round2(existing.igst + item.igstAmount);
+        existing.totalValue = round2(existing.totalValue + item.totalAmount);
+        b2cSummaryMap.set(key, existing);
+      }
+    }
+
+    res.json({
+      company: req.company,
+      gstr1: {
+        b2b: b2bInvoices,
+        b2c: Array.from(b2cSummaryMap.values()),
+        b2cInvoices,
+        hsn: Array.from(hsnAggMap.values()).sort((a, b) => a.hsnCode.localeCompare(b.hsnCode)),
+      },
+      gstr3b,
+      invoiceCount: invoices.length,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/reports/analytics-overview
+router.get('/analytics-overview', async (req, res, next) => {
+  try {
+    const companyId = req.companyId;
+    const now = new Date();
+
+    const [invoices, payments, beats, products, principals] = await Promise.all([
+      Invoice.find({ companyId }).sort({ invoiceDate: -1 }),
+      Payment.find({ companyId }),
+      Beat.find({ companyId }),
+      Product.find({ companyId }),
+      Principal.find({ companyId }),
+    ]);
+
+    const beatMap = new Map(beats.map((b) => [b._id.toString(), b.name]));
+    const principalMap = new Map(principals.map((pr) => [pr._id.toString(), pr.name]));
+    const productPrincipalMap = new Map(
+      products.map((p) => [p._id.toString(), p.principalId ? p.principalId.toString() : null])
+    );
+
+    let totalSales = 0;
+    let totalTax = 0;
+    let totalCollected = 0;
+    let totalOutstanding = 0;
+    let intraSales = 0;
+    let interSales = 0;
+
+    // Monthly trend (last 6 months)
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const monthlyMap = new Map();
+    for (let i = 5; i >= 0; i -= 1) {
+      const d = new Date(now.getFullYear(), now.getMonth() - i, 1);
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      monthlyMap.set(key, {
+        key,
+        label: `${monthNames[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`,
+        sales: 0,
+        collected: 0,
+        invoiceCount: 0,
+      });
+    }
+
+    const beatPerfMap = new Map();
+    const brandPerfMap = new Map();
+    const shopPerfMap = new Map();
+
+    for (const inv of invoices) {
+      totalSales = round2(totalSales + (inv.grandTotal || 0));
+      totalTax = round2(totalTax + (inv.totalTax || 0));
+      totalOutstanding = round2(totalOutstanding + (inv.balanceDue || 0));
+
+      if (inv.supplyType === 'INTRA_STATE') {
+        intraSales = round2(intraSales + (inv.grandTotal || 0));
+      } else {
+        interSales = round2(interSales + (inv.grandTotal || 0));
+      }
+
+      const d = new Date(inv.invoiceDate);
+      const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      if (monthlyMap.has(mKey)) {
+        const m = monthlyMap.get(mKey);
+        m.sales = round2(m.sales + (inv.grandTotal || 0));
+        m.invoiceCount += 1;
+      }
+
+      // Beat-wise aggregation
+      const bId = inv.beatId ? inv.beatId.toString() : 'unassigned';
+      const beatName = inv.beatId ? beatMap.get(bId) || 'Other Beat' : 'Direct / Counter';
+      const beatEntry = beatPerfMap.get(bId) || {
+        beatId: bId,
+        beatName,
+        invoiceCount: 0,
+        salesValue: 0,
+        collected: 0,
+        outstanding: 0,
+      };
+      beatEntry.invoiceCount += 1;
+      beatEntry.salesValue = round2(beatEntry.salesValue + (inv.grandTotal || 0));
+      beatEntry.collected = round2(beatEntry.collected + (inv.amountPaid || 0));
+      beatEntry.outstanding = round2(beatEntry.outstanding + (inv.balanceDue || 0));
+      beatPerfMap.set(bId, beatEntry);
+
+      // Shop-wise top revenue
+      const sId = inv.shopId.toString();
+      const shopEntry = shopPerfMap.get(sId) || {
+        shopId: sId,
+        shopName: inv.shopName,
+        invoiceCount: 0,
+        salesValue: 0,
+      };
+      shopEntry.invoiceCount += 1;
+      shopEntry.salesValue = round2(shopEntry.salesValue + (inv.grandTotal || 0));
+      shopPerfMap.set(sId, shopEntry);
+
+      // Brand / Principal-wise aggregation
+      for (const item of inv.items || []) {
+        const prId = productPrincipalMap.get(item.productId.toString()) || 'other';
+        const brandName = prId !== 'other' ? principalMap.get(prId) || 'Own Brand' : 'Own / Unassigned';
+        const brandEntry = brandPerfMap.get(prId) || {
+          principalId: prId,
+          brandName,
+          unitsSold: 0,
+          taxableValue: 0,
+          totalValue: 0,
+        };
+        brandEntry.unitsSold += item.totalUnits || 0;
+        brandEntry.taxableValue = round2(brandEntry.taxableValue + (item.taxableValue || 0));
+        brandEntry.totalValue = round2(brandEntry.totalValue + (item.totalAmount || 0));
+        brandPerfMap.set(prId, brandEntry);
+      }
+    }
+
+    for (const pay of payments) {
+      totalCollected = round2(totalCollected + (pay.amount || 0));
+      const d = new Date(pay.paymentDate);
+      const mKey = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      if (monthlyMap.has(mKey)) {
+        const m = monthlyMap.get(mKey);
+        m.collected = round2(m.collected + (pay.amount || 0));
+      }
+    }
+
+    res.json({
+      summary: {
+        totalSales,
+        totalTax,
+        totalCollected,
+        totalOutstanding,
+        invoiceCount: invoices.length,
+        avgInvoiceValue: invoices.length > 0 ? round2(totalSales / invoices.length) : 0,
+        intraSales,
+        interSales,
+      },
+      monthlyTrend: Array.from(monthlyMap.values()),
+      beatPerformance: Array.from(beatPerfMap.values()).sort((a, b) => b.salesValue - a.salesValue),
+      brandPerformance: Array.from(brandPerfMap.values()).sort((a, b) => b.totalValue - a.totalValue),
+      topShops: Array.from(shopPerfMap.values())
+        .sort((a, b) => b.salesValue - a.salesValue)
+        .slice(0, 5),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/reports/daily-sales-bills
+router.get('/daily-sales-bills', async (req, res, next) => {
+  try {
+    const companyId = req.companyId;
+    const { date, beatId, salesmanId, vehicleId, search } = req.query;
+
+    const targetDate = date ? new Date(date) : new Date();
+    const startOfDay = new Date(targetDate);
+    startOfDay.setHours(0, 0, 0, 0);
+    const endOfDay = new Date(targetDate);
+    endOfDay.setHours(23, 59, 59, 999);
+
+    const query = {
+      companyId,
+      invoiceDate: { $gte: startOfDay, $lte: endOfDay },
+    };
+    if (beatId) query.beatId = beatId;
+    if (salesmanId) query.salesmanId = salesmanId;
+    if (vehicleId) query.vehicleId = vehicleId;
+    if (search && search.trim()) {
+      const regex = new RegExp(search.trim(), 'i');
+      query.$or = [{ invoiceNumber: regex }, { shopName: regex }, { shopGstin: regex }];
+    }
+
+    const bills = await Invoice.find(query)
+      .populate('beatId', 'name areaCode')
+      .populate('salesmanId', 'name employeeCode')
+      .populate('vehicleId', 'vehicleNumber vehicleType')
+      .populate('shopId', 'name gstin')
+      .sort({ invoiceDate: -1, createdAt: -1 });
+
+    const summary = bills.reduce(
+      (acc, inv) => {
+        acc.billCount += 1;
+        acc.taxableTotal = round2(acc.taxableTotal + (inv.subtotal || 0));
+        acc.gstTotal = round2(acc.gstTotal + (inv.totalTax || 0));
+        acc.grandTotal = round2(acc.grandTotal + (inv.grandTotal || 0));
+        acc.paidTotal = round2(acc.paidTotal + (inv.amountPaid || 0));
+        acc.balanceDueTotal = round2(acc.balanceDueTotal + (inv.balanceDue || 0));
+        return acc;
+      },
+      {
+        billCount: 0,
+        taxableTotal: 0,
+        gstTotal: 0,
+        grandTotal: 0,
+        paidTotal: 0,
+        balanceDueTotal: 0,
+      }
+    );
+
+    res.json({ date: startOfDay.toISOString().slice(0, 10), bills, summary });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/reports/sale-summary
+router.get('/sale-summary', async (req, res, next) => {
+  try {
+    const companyId = req.companyId;
+    const { startDate, endDate, beatId, salesmanId, vehicleId } = req.query;
+
+    const query = { companyId };
+    if (startDate || endDate) {
+      query.invoiceDate = {};
+      if (startDate) {
+        const start = new Date(startDate);
+        start.setHours(0, 0, 0, 0);
+        query.invoiceDate.$gte = start;
+      }
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.invoiceDate.$lte = end;
+      }
+    }
+    if (beatId) query.beatId = beatId;
+    if (salesmanId) query.salesmanId = salesmanId;
+    if (vehicleId) query.vehicleId = vehicleId;
+
+    const [invoices, products, principals] = await Promise.all([
+      Invoice.find(query).sort({ invoiceDate: -1 }),
+      Product.find({ companyId }),
+      Principal.find({ companyId }),
+    ]);
+
+    const principalMap = new Map(principals.map((pr) => [pr._id.toString(), pr.name]));
+    const productMap = new Map(products.map((p) => [p._id.toString(), p]));
+
+    const productAgg = new Map();
+    const brandAgg = new Map();
+    const totals = {
+      billCount: invoices.length,
+      grossSales: 0,
+      totalDiscount: 0,
+      taxableValue: 0,
+      cgstTotal: 0,
+      sgstTotal: 0,
+      igstTotal: 0,
+      totalTax: 0,
+      netSalesValue: 0,
+      totalUnits: 0,
+    };
+
+    for (const inv of invoices) {
+      totals.cgstTotal = round2(totals.cgstTotal + (inv.cgstTotal || 0));
+      totals.sgstTotal = round2(totals.sgstTotal + (inv.sgstTotal || 0));
+      totals.igstTotal = round2(totals.igstTotal + (inv.igstTotal || 0));
+      totals.totalTax = round2(totals.totalTax + (inv.totalTax || 0));
+      totals.netSalesValue = round2(totals.netSalesValue + (inv.grandTotal || 0));
+
+      for (const item of inv.items || []) {
+        const prod = productMap.get(item.productId.toString());
+        const prId = prod?.principalId ? prod.principalId.toString() : 'other';
+        const brandName = prId !== 'other' ? principalMap.get(prId) || 'Own Brand' : 'Own / Unassigned';
+        const upc = item.unitsPerCase || prod?.unitsPerCase || 1;
+
+        const grossLine = round2((item.totalUnits || 0) * (item.rate || 0));
+        const discountLine = round2(grossLine - (item.taxableValue || 0));
+        const itemTax = round2((item.cgstAmount || 0) + (item.sgstAmount || 0) + (item.igstAmount || 0));
+
+        totals.grossSales = round2(totals.grossSales + grossLine);
+        totals.totalDiscount = round2(totals.totalDiscount + discountLine);
+        totals.taxableValue = round2(totals.taxableValue + (item.taxableValue || 0));
+        totals.totalUnits += item.totalUnits || 0;
+
+        // Product-wise aggregation
+        const pKey = item.productId.toString();
+        const pRow = productAgg.get(pKey) || {
+          productId: pKey,
+          productName: item.productName,
+          sku: item.sku || prod?.sku || '',
+          hsnCode: item.hsnCode,
+          brandName,
+          unitsPerCase: upc,
+          totalUnits: 0,
+          grossSales: 0,
+          discount: 0,
+          taxableValue: 0,
+          cgst: 0,
+          sgst: 0,
+          igst: 0,
+          totalTax: 0,
+          netSalesValue: 0,
+        };
+        pRow.totalUnits += item.totalUnits || 0;
+        pRow.grossSales = round2(pRow.grossSales + grossLine);
+        pRow.discount = round2(pRow.discount + discountLine);
+        pRow.taxableValue = round2(pRow.taxableValue + (item.taxableValue || 0));
+        pRow.cgst = round2(pRow.cgst + (item.cgstAmount || 0));
+        pRow.sgst = round2(pRow.sgst + (item.sgstAmount || 0));
+        pRow.igst = round2(pRow.igst + (item.igstAmount || 0));
+        pRow.totalTax = round2(pRow.totalTax + itemTax);
+        pRow.netSalesValue = round2(pRow.netSalesValue + (item.totalAmount || 0));
+        productAgg.set(pKey, pRow);
+
+        // Brand-wise aggregation
+        const bRow = brandAgg.get(prId) || {
+          principalId: prId,
+          brandName,
+          totalUnits: 0,
+          grossSales: 0,
+          discount: 0,
+          taxableValue: 0,
+          taxAmount: 0,
+          netSalesValue: 0,
+        };
+        bRow.totalUnits += item.totalUnits || 0;
+        bRow.grossSales = round2(bRow.grossSales + grossLine);
+        bRow.discount = round2(bRow.discount + discountLine);
+        bRow.taxableValue = round2(bRow.taxableValue + (item.taxableValue || 0));
+        bRow.taxAmount = round2(bRow.taxAmount + itemTax);
+        bRow.netSalesValue = round2(bRow.netSalesValue + (item.totalAmount || 0));
+        brandAgg.set(prId, bRow);
+      }
+    }
+
+    const productSummary = Array.from(productAgg.values())
+      .map((row) => ({
+        ...row,
+        cases: Math.floor(row.totalUnits / row.unitsPerCase),
+        looseUnits: row.totalUnits % row.unitsPerCase,
+      }))
+      .sort((a, b) => b.netSalesValue - a.netSalesValue);
+
+    const brandSummary = Array.from(brandAgg.values()).sort(
+      (a, b) => b.netSalesValue - a.netSalesValue
+    );
+
+    res.json({
+      totals,
+      productSummary,
+      brandSummary,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/reports/settle-bills
+router.get('/settle-bills', async (req, res, next) => {
+  try {
+    const companyId = req.companyId;
+    const { date, beatId, salesmanId } = req.query;
+
+    const query = {
+      companyId,
+      balanceDue: { $gt: 0 },
+      status: { $in: ['UNPAID', 'PARTIAL', 'OVERDUE'] },
+    };
+
+    if (date) {
+      const target = new Date(date);
+      const start = new Date(target);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(target);
+      end.setHours(23, 59, 59, 999);
+      query.invoiceDate = { $gte: start, $lte: end };
+    }
+    if (beatId) query.beatId = beatId;
+    if (salesmanId) query.salesmanId = salesmanId;
+
+    const bills = await Invoice.find(query)
+      .populate('shopId', 'name gstin phone currentBalance')
+      .populate('beatId', 'name code')
+      .populate('salesmanId', 'name code')
+      .sort({ invoiceDate: -1, createdAt: -1 });
+
+    const totalOpenBalance = round2(bills.reduce((sum, b) => sum + (b.balanceDue || 0), 0));
+
+    res.json({
+      bills,
+      summary: {
+        billCount: bills.length,
+        totalOpenBalance,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/reports/search?q=...
+router.get('/search', async (req, res, next) => {
+  try {
+    const q = (req.query.q || '').trim();
+    if (!q) {
+      return res.json({ invoices: [], shops: [], products: [] });
+    }
+    const regex = new RegExp(q, 'i');
+    const [invoices, shops, products] = await Promise.all([
+      Invoice.find({
+        companyId: req.companyId,
+        $or: [{ invoiceNumber: regex }, { shopName: regex }],
+      })
+        .select('invoiceNumber shopName grandTotal status invoiceDate')
+        .limit(5),
+      Shop.find({
+        companyId: req.companyId,
+        $or: [{ name: regex }, { gstin: regex }, { phone: regex }],
+      })
+        .select('name gstin currentBalance')
+        .limit(5),
+      Product.find({
+        companyId: req.companyId,
+        $or: [{ name: regex }, { sku: regex }, { hsnCode: regex }],
+      })
+        .select('name sku hsnCode stockQty rate')
+        .limit(5),
+    ]);
+
+    res.json({ invoices, shops, products });
+  } catch (err) {
+    next(err);
+  }
+});
+
+export default router;

@@ -1,0 +1,129 @@
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider, useAuth } from './context/AuthContext';
+import AppLayout from './components/AppLayout';
+import LoginPage from './pages/LoginPage';
+import DashboardPage from './pages/DashboardPage';
+import InvoicesPage from './pages/InvoicesPage';
+import NewInvoicePage from './pages/NewInvoicePage';
+import SalesOrdersPage from './pages/SalesOrdersPage';
+import DailySalesBillsPage from './pages/DailySalesBillsPage';
+import SaleSummaryPage from './pages/SaleSummaryPage';
+import SettleBillsPage from './pages/SettleBillsPage';
+import CreditPage from './pages/CreditPage';
+import ShopsPage from './pages/ShopsPage';
+import AddShopPage from './pages/AddShopPage';
+import ShopLedgerPage from './pages/ShopLedgerPage';
+import MastersPage from './pages/MastersPage';
+import LogisticsMastersPage from './pages/LogisticsMastersPage';
+import StockPage from './pages/StockPage';
+import StockInwardPage from './pages/StockInwardPage';
+import StockInwardAllPage from './pages/StockInwardAllPage';
+import StockReceivedSummaryPage from './pages/StockReceivedSummaryPage';
+import AnalyticsOverviewPage from './pages/AnalyticsOverviewPage';
+import GstSummaryPage from './pages/GstSummaryPage';
+import CompaniesPage from './pages/CompaniesPage';
+
+function ProtectedRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="min-h-screen flex items-center justify-center bg-[#F8F9FA]">
+        <div className="flex flex-col items-center gap-3">
+          <div className="w-10 h-10 rounded-xl bg-[#7F1D2E] text-white flex items-center justify-center font-bold animate-pulse">
+            IH
+          </div>
+          <p className="text-xs text-slate-500 font-medium">Loading InvoiceHub workspace...</p>
+        </div>
+      </div>
+    );
+  }
+  if (!user) return <Navigate to="/login" replace />;
+  return children;
+}
+
+function PublicOnlyRoute({ children }) {
+  const { user, loading } = useAuth();
+  if (loading) return null;
+  if (user) return <Navigate to="/dashboard" replace />;
+  return children;
+}
+
+export default function App() {
+  return (
+    <AuthProvider>
+      <BrowserRouter>
+        <Routes>
+          <Route
+            path="/login"
+            element={
+              <PublicOnlyRoute>
+                <LoginPage />
+              </PublicOnlyRoute>
+            }
+          />
+
+          <Route
+            path="/"
+            element={
+              <ProtectedRoute>
+                <AppLayout />
+              </ProtectedRoute>
+            }
+          >
+            <Route index element={<Navigate to="/dashboard" replace />} />
+            <Route path="dashboard" element={<DashboardPage />} />
+
+            {/* Invoices */}
+            <Route path="invoices" element={<InvoicesPage />} />
+            <Route path="invoices/new" element={<NewInvoicePage />} />
+
+            {/* Sales Orders */}
+            <Route path="sales-orders" element={<SalesOrdersPage />} />
+
+            {/* Daily Reports */}
+            <Route path="daily-reports" element={<Navigate to="/daily-reports/sales-bills" replace />} />
+            <Route path="daily-reports/sales-bills" element={<DailySalesBillsPage />} />
+            <Route path="daily-reports/sale-summary" element={<SaleSummaryPage />} />
+            <Route path="daily-reports/settle-bills" element={<SettleBillsPage />} />
+
+            {/* Credit */}
+            <Route path="credit" element={<CreditPage />} />
+
+            {/* Shops */}
+            <Route path="shops" element={<ShopsPage />} />
+            <Route path="shops/new" element={<AddShopPage />} />
+            <Route path="shops/ledger" element={<ShopLedgerPage />} />
+
+            {/* Masters */}
+            <Route path="masters" element={<MastersPage />} />
+            <Route path="masters/logistics" element={<LogisticsMastersPage />} />
+            <Route path="masters/salesmen-beats-vehicles" element={<LogisticsMastersPage />} />
+            <Route path="masters/salesmen" element={<LogisticsMastersPage initialTab="salesmen" />} />
+            <Route path="masters/beats" element={<LogisticsMastersPage initialTab="beats" />} />
+            <Route path="masters/vehicles" element={<LogisticsMastersPage initialTab="vehicles" />} />
+            <Route path="masters/:tab" element={<MastersPage />} />
+
+            {/* Stock & Stock Inward */}
+            <Route path="stock" element={<StockPage />} />
+            <Route path="stock-inward" element={<Navigate to="/stock-inward/all" replace />} />
+            <Route path="stock-inward/new" element={<StockInwardPage />} />
+            <Route path="stock-inward/all" element={<StockInwardAllPage />} />
+            <Route path="stock-inward/received-summary" element={<StockReceivedSummaryPage />} />
+
+            {/* Analytics */}
+            <Route path="analytics" element={<Navigate to="/analytics/overview" replace />} />
+            <Route path="analytics/overview" element={<AnalyticsOverviewPage />} />
+            <Route path="analytics/gst-summary" element={<GstSummaryPage />} />
+            <Route path="gst-summary" element={<Navigate to="/analytics/gst-summary" replace />} />
+
+            {/* Company */}
+            <Route path="company" element={<CompaniesPage />} />
+            <Route path="companies" element={<Navigate to="/company" replace />} />
+          </Route>
+
+          <Route path="*" element={<Navigate to="/dashboard" replace />} />
+        </Routes>
+      </BrowserRouter>
+    </AuthProvider>
+  );
+}

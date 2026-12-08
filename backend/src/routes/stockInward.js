@@ -1,0 +1,341 @@
+import express from 'express';
+import StockInward from '../models/StockInward.js';
+import Product from '../models/Product.js';
+import Principal from '../models/Principal.js';
+import StockLedger from '../models/StockLedger.js';
+import { authenticate, requireCompanyScope } from '../middleware/auth.js';
+import { round2 } from '../utils/gstCalculator.js';
+
+const router = express.Router();
+
+router.use(authenticate, requireCompanyScope);
+
+// GET /api/stock-inward
+router.get('/', async (req, res, next) => {
+  try {
+    const { startDate, endDate, principalId, search } = req.query;
+    const query = { companyId: req.companyId };
+
+    if (principalId) {
+      query.principalId = principalId;
+    }
+
+    if (startDate || endDate) {
+      query.inwardDate = {};
+      if (startDate) {
+        const start = new Date(startDate);
+        start.setHours(0, 0, 0, 0);
+        query.inwardDate.$gte = start;
+      }
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.inwardDate.$lte = end;
+      }
+    }
+
+    if (search && search.trim()) {
+      const regex = new RegExp(search.trim(), 'i');
+      query.$or = [
+        { inwardNumber: regex },
+        { supplierInvoiceNumber: regex },
+        { supplierName: regex },
+        { remarks: regex },
+      ];
+    }
+
+    const entries = await StockInward.find(query)
+      .populate('principalId', 'name code')
+      .sort({ inwardDate: -1, createdAt: -1 });
+
+    res.json({ entries });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/stock-inward/summary
+router.get('/summary', async (req, res, next) => {
+  try {
+    const { startDate, endDate, principalId } = req.query;
+    const query = { companyId: req.companyId };
+
+    if (principalId) {
+      query.principalId = principalId;
+    }
+
+    if (startDate || endDate) {
+      query.inwardDate = {};
+      if (startDate) {
+        const start = new Date(startDate);
+        start.setHours(0, 0, 0, 0);
+        query.inwardDate.$gte = start;
+      }
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.inwardDate.$lte = end;
+      }
+    }
+
+    const [entries, products, principals] = await Promise.all([
+      StockInward.find(query).populate('principalId', 'name code'),
+      Product.find({ companyId: req.companyId }).populate('principalId', 'name code'),
+      Principal.find({ companyId: req.companyId }),
+    ]);
+
+    const productMetaMap = new Map(products.map((p) => [p._id.toString(), p]));
+    const principalMetaMap = new Map(principals.map((pr) => [pr._id.toString(), pr.name]));
+
+    const prodAgg = new Map();
+    const prinAgg = new Map();
+    const totals = {
+      entryCount: entries.length,
+      totalCases: 0,
+      totalLooseUnits: 0,
+      totalUnits: 0,
+      subtotal: 0,
+      totalTax: 0,
+      totalPurchaseValue: 0,
+    };
+
+    for (const entry of entries) {
+      totals.totalCases += entry.totalCases || 0;
+      totals.totalLooseUnits += entry.totalLooseUnits || 0;
+      totals.totalUnits += entry.totalUnits || 0;
+      totals.subtotal = round2(totals.subtotal + (entry.subtotal || 0));
+      totals.totalTax = round2(totals.totalTax + (entry.totalTax || 0));
+      totals.totalPurchaseValue = round2(totals.totalPurchaseValue + (entry.totalAmount || 0));
+
+      const entryPrincipalName =
+        entry.principalId?.name || entry.supplierName || 'Direct / Unassigned';
+      const entryPrincipalKey = entry.principalId?._id?.toString() || entryPrincipalName;
+
+      const pSummary = prinAgg.get(entryPrincipalKey) || {
+        principalKey: entryPrincipalKey,
+        principalName: entryPrincipalName,
+        entryCount: 0,
+        totalCases: 0,
+        totalLooseUnits: 0,
+        totalUnits: 0,
+        totalPurchaseValue: 0,
+      };
+      pSummary.entryCount += 1;
+      pSummary.totalCases += entry.totalCases || 0;
+      pSummary.totalLooseUnits += entry.totalLooseUnits || 0;
+      pSummary.totalUnits += entry.totalUnits || 0;
+      pSummary.totalPurchaseValue = round2(pSummary.totalPurchaseValue + (entry.totalAmount || 0));
+      prinAgg.set(entryPrincipalKey, pSummary);
+
+      for (const item of entry.items || []) {
+        const pid = item.productId.toString();
+        const prodMeta = productMetaMap.get(pid);
+        const itemPrincipalName =
+          entry.principalId?.name ||
+          (prodMeta?.principalId?.name) ||
+          (prodMeta?.principalId ? principalMetaMap.get(prodMeta.principalId.toString()) : null) ||
+          entry.supplierName ||
+          '—';
+
+        const existing = prodAgg.get(pid) || {
+          productId: pid,
+          productName: item.productName,
+          sku: item.sku || prodMeta?.sku || '',
+          hsnCode: item.hsnCode || prodMeta?.hsnCode || '',
+          principalName: itemPrincipalName,
+          unitsPerCase: item.unitsPerCase || prodMeta?.unitsPerCase || 1,
+          totalCasesReceived: 0,
+          totalLooseUnits: 0,
+          totalUnitsAdded: 0,
+          totalPurchaseValue: 0,
+        };
+        existing.totalCasesReceived += item.cases || 0;
+        existing.totalLooseUnits += item.looseUnits || 0;
+        existing.totalUnitsAdded += item.totalUnits || 0;
+        existing.totalPurchaseValue = round2(existing.totalPurchaseValue + (item.lineTotal || 0));
+        prodAgg.set(pid, existing);
+      }
+    }
+
+    res.json({
+      totals,
+      productSummary: Array.from(prodAgg.values()).sort(
+        (a, b) => b.totalPurchaseValue - a.totalPurchaseValue
+      ),
+      principalSummary: Array.from(prinAgg.values()).sort(
+        (a, b) => b.totalPurchaseValue - a.totalPurchaseValue
+      ),
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/stock-inward
+router.post('/', async (req, res, next) => {
+  const updatedProducts = [];
+  try {
+    const {
+      principalId,
+      supplierName,
+      supplierInvoiceNumber,
+      inwardDate,
+      remarks,
+      items: rawItems,
+    } = req.body;
+
+    if (!Array.isArray(rawItems) || rawItems.length === 0) {
+      return res.status(400).json({ message: 'At least one stock inward line item is required' });
+    }
+
+    let resolvedSupplierName = (supplierName || '').trim();
+    let resolvedPrincipalId = null;
+    if (principalId) {
+      const principal = await Principal.findOne({ _id: principalId, companyId: req.companyId });
+      if (!principal) {
+        return res.status(404).json({ message: 'Selected Principal not found' });
+      }
+      resolvedPrincipalId = principal._id;
+      if (!resolvedSupplierName) {
+        resolvedSupplierName = principal.name;
+      }
+    }
+
+    const productIds = rawItems.map((i) => i.productId);
+    const products = await Product.find({ _id: { $in: productIds }, companyId: req.companyId });
+    const productMap = new Map(products.map((p) => [p._id.toString(), p]));
+
+    const calculatedItems = [];
+    let totalCases = 0;
+    let totalLooseUnits = 0;
+    let totalUnits = 0;
+    let subtotal = 0;
+    let totalTax = 0;
+    let totalAmount = 0;
+
+    for (const raw of rawItems) {
+      const product = productMap.get(String(raw.productId));
+      if (!product) {
+        return res.status(400).json({ message: `Product not found: ${raw.productId}` });
+      }
+
+      const cases = Math.max(0, Number(raw.cases || 0));
+      const looseUnits = Math.max(0, Number(raw.looseUnits || 0));
+      const upc = product.unitsPerCase || 1;
+      const lineTotalUnits = cases * upc + looseUnits;
+      if (lineTotalUnits <= 0) {
+        return res.status(400).json({ message: `Quantity must be greater than 0 for ${product.name}` });
+      }
+
+      const purchaseRate =
+        raw.purchaseRate !== undefined && raw.purchaseRate !== ''
+          ? Math.max(0, Number(raw.purchaseRate))
+          : Number(product.purchaseRate || product.rate || 0);
+      const gstRate =
+        raw.gstRate !== undefined && raw.gstRate !== ''
+          ? Math.max(0, Number(raw.gstRate))
+          : Number(product.gstRate || 0);
+
+      const taxableValue = round2(lineTotalUnits * purchaseRate);
+      const taxAmount = round2((taxableValue * gstRate) / 100);
+      const lineTotal = round2(taxableValue + taxAmount);
+
+      totalCases += cases;
+      totalLooseUnits += looseUnits;
+      totalUnits += lineTotalUnits;
+      subtotal = round2(subtotal + taxableValue);
+      totalTax = round2(totalTax + taxAmount);
+      totalAmount = round2(totalAmount + lineTotal);
+
+      calculatedItems.push({
+        productId: product._id,
+        productName: product.name,
+        sku: product.sku,
+        hsnCode: product.hsnCode,
+        unitsPerCase: upc,
+        batchNotes: raw.batchNotes || '',
+        cases,
+        looseUnits,
+        totalUnits: lineTotalUnits,
+        purchaseRate,
+        gstRate,
+        taxableValue,
+        taxAmount,
+        lineTotal,
+      });
+    }
+
+    const count = await StockInward.countDocuments({ companyId: req.companyId });
+    const inwardNumber = `GRN-${String(1001 + count).padStart(4, '0')}`;
+    const entryDate = inwardDate ? new Date(inwardDate) : new Date();
+
+    // Atomically increment Product.stockQty for each item
+    const ledgerPayloads = [];
+    for (const item of calculatedItems) {
+      const updateOps = { $inc: { stockQty: item.totalUnits } };
+      if (item.purchaseRate > 0) {
+        updateOps.$set = { purchaseRate: item.purchaseRate };
+      }
+
+      const updated = await Product.findOneAndUpdate(
+        { _id: item.productId, companyId: req.companyId },
+        updateOps,
+        { new: true }
+      );
+      if (!updated) {
+        throw new Error(`Failed to update stock for ${item.productName}`);
+      }
+      updatedProducts.push({ productId: item.productId, qty: item.totalUnits });
+
+      ledgerPayloads.push({
+        companyId: req.companyId,
+        productId: item.productId,
+        type: 'INWARD',
+        quantity: item.totalUnits,
+        quantityChange: item.totalUnits,
+        cases: item.cases,
+        looseUnits: item.looseUnits,
+        balanceAfter: updated.stockQty,
+        unitCost: item.purchaseRate,
+        referenceType: 'PURCHASE',
+        referenceNumber: supplierInvoiceNumber || inwardNumber,
+        supplierName: resolvedSupplierName,
+        remarks: item.batchNotes || remarks || `Inward ${inwardNumber}`,
+        date: entryDate,
+      });
+    }
+
+    const inwardEntry = await StockInward.create({
+      companyId: req.companyId,
+      inwardNumber,
+      supplierInvoiceNumber: (supplierInvoiceNumber || '').trim(),
+      principalId: resolvedPrincipalId,
+      supplierName: resolvedSupplierName,
+      inwardDate: entryDate,
+      items: calculatedItems,
+      totalItems: calculatedItems.length,
+      totalCases,
+      totalLooseUnits,
+      totalUnits,
+      subtotal,
+      totalTax,
+      totalAmount,
+      remarks: remarks || '',
+    });
+
+    await StockLedger.insertMany(
+      ledgerPayloads.map((l) => ({ ...l, referenceId: inwardEntry._id }))
+    );
+
+    const populated = await StockInward.findById(inwardEntry._id).populate('principalId', 'name code');
+    res.status(201).json({ entry: populated });
+  } catch (err) {
+    // Compensating rollback if anything fails midway
+    for (const u of updatedProducts) {
+      await Product.updateOne({ _id: u.productId, companyId: req.companyId }, { $inc: { stockQty: -u.qty } });
+    }
+    next(err);
+  }
+});
+
+export default router;
