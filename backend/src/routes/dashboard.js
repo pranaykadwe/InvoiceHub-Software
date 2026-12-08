@@ -2,6 +2,7 @@ import express from 'express';
 import Invoice from '../models/Invoice.js';
 import Shop from '../models/Shop.js';
 import Product from '../models/Product.js';
+import Principal from '../models/Principal.js';
 import SalesOrder from '../models/SalesOrder.js';
 import { authenticate, requireCompanyScope } from '../middleware/auth.js';
 
@@ -14,39 +15,85 @@ router.get('/', async (req, res, next) => {
   try {
     const companyId = req.companyId;
     const now = new Date();
+    const { startDate, endDate } = req.query;
+
+    const invoiceFilter = { companyId };
+    if (startDate || endDate) {
+      invoiceFilter.invoiceDate = {};
+      if (startDate) {
+        const s = new Date(startDate);
+        s.setHours(0, 0, 0, 0);
+        invoiceFilter.invoiceDate.$gte = s;
+      }
+      if (endDate) {
+        const e = new Date(endDate);
+        e.setHours(23, 59, 59, 999);
+        invoiceFilter.invoiceDate.$lte = e;
+      }
+    }
+
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+    const endOfToday = new Date(now);
+    endOfToday.setHours(23, 59, 59, 999);
 
     const [
-      totalInvoices,
       activeShops,
       totalProducts,
       pendingOrders,
-      invoices,
+      allInvoicesForTrend,
+      periodInvoices,
+      products,
+      principals,
       lowStockProducts,
     ] = await Promise.all([
-      Invoice.countDocuments({ companyId }),
       Shop.countDocuments({ companyId, isActive: true }),
       Product.countDocuments({ companyId, isActive: true }),
       SalesOrder.countDocuments({ companyId, status: 'PENDING' }),
       Invoice.find({ companyId })
-        .select('invoiceNumber invoiceDate dueDate shopName grandTotal amountPaid balanceDue status supplyType')
+        .select('invoiceDate grandTotal')
         .sort({ invoiceDate: -1 }),
+      Invoice.find(invoiceFilter)
+        .select(
+          'invoiceNumber invoiceDate dueDate shopId shopName grandTotal amountPaid balanceDue status supplyType items'
+        )
+        .sort({ invoiceDate: -1, createdAt: -1 }),
+      Product.find({ companyId }).select('principalId'),
+      Principal.find({ companyId }).select('name'),
       Product.find({ companyId, isActive: true, $expr: { $lte: ['$stockQty', '$minStockLevel'] } })
         .select('name sku stockQty minStockLevel unitsPerCase')
         .limit(5),
     ]);
 
+    const principalMap = new Map(principals.map((p) => [p._id.toString(), p.name]));
+    const productPrincipalMap = new Map(
+      products.map((p) => [p._id.toString(), p.principalId ? principalMap.get(p.principalId.toString()) || null : null])
+    );
+
     let salesValue = 0;
     let totalCollected = 0;
     let totalOutstanding = 0;
+    let todayInvoicesCount = 0;
+    let todaySalesValue = 0;
 
     let paidCount = 0;
-    let partialCount = 0;
+    let pendingCount = 0;
     let overdueCount = 0;
+    const cancelledCount = 0;
+    const draftCount = 0;
 
-    for (const inv of invoices) {
+    const shopAggMap = new Map();
+
+    for (const inv of periodInvoices) {
       salesValue += inv.grandTotal || 0;
       totalCollected += inv.amountPaid || 0;
       totalOutstanding += inv.balanceDue || 0;
+
+      const invDate = new Date(inv.invoiceDate);
+      if (invDate >= startOfToday && invDate <= endOfToday) {
+        todayInvoicesCount += 1;
+        todaySalesValue += inv.grandTotal || 0;
+      }
 
       const isOverdue =
         inv.status === 'OVERDUE' ||
@@ -58,16 +105,25 @@ router.get('/', async (req, res, next) => {
         paidCount += 1;
       } else if (isOverdue) {
         overdueCount += 1;
-      } else if (inv.status === 'PARTIAL') {
-        partialCount += 1;
       } else {
-        // Unpaid not yet overdue still counts toward pending/overdue or partial bucket;
-        // let's also expose unpaidCount while grouping cleanly for donut chart
-        overdueCount += 1;
+        pendingCount += 1;
+      }
+
+      if (inv.shopId) {
+        const sid = inv.shopId.toString();
+        const existingShop = shopAggMap.get(sid) || {
+          shopId: sid,
+          shopName: inv.shopName,
+          invoiceCount: 0,
+          salesValue: 0,
+        };
+        existingShop.invoiceCount += 1;
+        existingShop.salesValue = Math.round((existingShop.salesValue + (inv.grandTotal || 0)) * 100) / 100;
+        shopAggMap.set(sid, existingShop);
       }
     }
 
-    // Build last 6 months trend
+    // Build last 6 months trend from all company invoices
     const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
     const trendMap = new Map();
     for (let i = 5; i >= 0; i -= 1) {
@@ -82,7 +138,7 @@ router.get('/', async (req, res, next) => {
       });
     }
 
-    for (const inv of invoices) {
+    for (const inv of allInvoicesForTrend) {
       const d = new Date(inv.invoiceDate);
       const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
       if (trendMap.has(key)) {
@@ -92,12 +148,29 @@ router.get('/', async (req, res, next) => {
       }
     }
 
+    const recentInvoices = periodInvoices.slice(0, 6).map((inv) => {
+      const firstItemProdId = inv.items?.[0]?.productId?.toString();
+      const principalName = firstItemProdId ? productPrincipalMap.get(firstItemProdId) || '—' : '—';
+      const obj = inv.toObject();
+      delete obj.items;
+      return {
+        ...obj,
+        principalName,
+      };
+    });
+
+    const topShops = Array.from(shopAggMap.values())
+      .sort((a, b) => b.salesValue - a.salesValue)
+      .slice(0, 5);
+
     res.json({
       kpis: {
-        totalInvoices,
+        totalInvoices: periodInvoices.length,
         salesValue: Math.round(salesValue * 100) / 100,
         activeShops,
         totalProducts,
+        todayInvoicesCount,
+        todaySalesValue: Math.round(todaySalesValue * 100) / 100,
         totalCollected: Math.round(totalCollected * 100) / 100,
         totalOutstanding: Math.round(totalOutstanding * 100) / 100,
         pendingOrders,
@@ -105,10 +178,13 @@ router.get('/', async (req, res, next) => {
       invoiceTrend: Array.from(trendMap.values()),
       invoiceStatus: [
         { label: 'Paid', count: paidCount, color: '#10B981' },
-        { label: 'Partial', count: partialCount, color: '#F59E0B' },
-        { label: 'Overdue', count: overdueCount, color: '#7F1D2E' },
+        { label: 'Pending', count: pendingCount, color: '#F59E0B' },
+        { label: 'Overdue', count: overdueCount, color: '#8B1D24' },
+        { label: 'Cancelled', count: cancelledCount, color: '#94A3B8' },
+        { label: 'Draft', count: draftCount, color: '#CBD5E1' },
       ],
-      recentInvoices: invoices.slice(0, 6),
+      recentInvoices,
+      topShops,
       lowStockProducts,
     });
   } catch (err) {

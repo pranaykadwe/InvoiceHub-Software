@@ -24,23 +24,6 @@ Full-stack MERN application (`MongoDB`, `Express.js`, `React`, `Tailwind CSS`, `
    - Frontend: `http://localhost:5173`
    - Backend API: `http://localhost:5000`
 
-## Deploying to Vercel (2 Projects: `backend/` + `frontend/`)
-
-1. **Deploy Backend (`backend/`):**
-   - Import the repo in Vercel and set **Root Directory** to `backend`.
-   - Set environment variables:
-     - `MONGO_URI`: MongoDB Atlas connection string
-     - `JWT_SECRET`: strong random secret
-     - `FRONTEND_URL`: deployed frontend URL (e.g. `https://invoicehub.vercel.app`)
-     - `AUTO_SEED_FALLBACK`: `true` (auto-seeds `Demo Company` if database is empty)
-   - `backend/vercel.json` routes all requests to `backend/api/index.js` (`export default app`).
-
-2. **Deploy Frontend (`frontend/`):**
-   - Import the repo in Vercel and set **Root Directory** to `frontend`.
-   - Set environment variable:
-     - `VITE_API_URL`: `https://<your-backend-project>.vercel.app/api`
-   - `frontend/vercel.json` handles SPA rewrites so React Router paths never 404 on refresh.
-
 ## Demo Credentials
 - **Email:** `admin@invoicehub.in`
 - **Password:** `password123`

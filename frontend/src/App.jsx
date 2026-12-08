@@ -2,6 +2,7 @@ import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from './context/AuthContext';
 import AppLayout from './components/AppLayout';
 import LoginPage from './pages/LoginPage';
+import RegisterPage from './pages/RegisterPage';
 import DashboardPage from './pages/DashboardPage';
 import InvoicesPage from './pages/InvoicesPage';
 import NewInvoicePage from './pages/NewInvoicePage';
@@ -61,6 +62,14 @@ export default function App() {
               </PublicOnlyRoute>
             }
           />
+          <Route
+            path="/register"
+            element={
+              <PublicOnlyRoute>
+                <RegisterPage />
+              </PublicOnlyRoute>
+            }
+          />
 
           <Route
             path="/"
@@ -79,11 +88,14 @@ export default function App() {
 
             {/* Sales Orders */}
             <Route path="sales-orders" element={<SalesOrdersPage />} />
+            <Route path="orders" element={<SalesOrdersPage />} />
 
             {/* Daily Reports */}
             <Route path="daily-reports" element={<Navigate to="/daily-reports/sales-bills" replace />} />
             <Route path="daily-reports/sales-bills" element={<DailySalesBillsPage />} />
+            <Route path="daily-reports/sales" element={<DailySalesBillsPage />} />
             <Route path="daily-reports/sale-summary" element={<SaleSummaryPage />} />
+            <Route path="daily-reports/summary" element={<SaleSummaryPage />} />
             <Route path="daily-reports/settle-bills" element={<SettleBillsPage />} />
 
             {/* Credit */}
@@ -92,10 +104,12 @@ export default function App() {
             {/* Shops */}
             <Route path="shops" element={<ShopsPage />} />
             <Route path="shops/new" element={<AddShopPage />} />
+            <Route path="clients/new" element={<AddShopPage />} />
             <Route path="shops/ledger" element={<ShopLedgerPage />} />
 
             {/* Masters */}
             <Route path="masters" element={<MastersPage />} />
+            <Route path="products/new" element={<MastersPage />} />
             <Route path="masters/logistics" element={<LogisticsMastersPage />} />
             <Route path="masters/salesmen-beats-vehicles" element={<LogisticsMastersPage />} />
             <Route path="masters/salesmen" element={<LogisticsMastersPage initialTab="salesmen" />} />

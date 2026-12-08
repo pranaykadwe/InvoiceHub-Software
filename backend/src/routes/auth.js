@@ -52,10 +52,15 @@ router.post('/login', async (req, res, next) => {
 
 // POST /api/auth/register
 router.post('/register', async (req, res, next) => {
+  let createdCompanyId = null;
   try {
-    const { name, email, password, companyName, gstin, stateCode, stateName } = req.body;
-    if (!name || !email || !password || !companyName || !gstin || !stateCode) {
+    const { name, fullName, email, password, companyName, gstin, stateCode, stateName } = req.body;
+    const resolvedName = (name || fullName || '').trim();
+    if (!resolvedName || !email || !password || !companyName || !gstin || !stateCode) {
       return res.status(400).json({ message: 'All fields including company details are required' });
+    }
+    if (String(password).length < 6) {
+      return res.status(400).json({ message: 'Password must be at least 6 characters long' });
     }
 
     const existing = await User.findOne({ email: email.toLowerCase().trim() });
@@ -72,9 +77,10 @@ router.post('/register', async (req, res, next) => {
       invoicePrefix: 'INV',
       nextInvoiceSeq: 1001,
     });
+    createdCompanyId = company._id;
 
     const user = await User.create({
-      name: name.trim(),
+      name: resolvedName,
       email: email.toLowerCase().trim(),
       password,
       role: 'admin',
@@ -86,6 +92,9 @@ router.post('/register', async (req, res, next) => {
     const userData = await formatUserResponse(user);
     res.status(201).json({ token, user: userData });
   } catch (err) {
+    if (createdCompanyId) {
+      await Company.deleteOne({ _id: createdCompanyId }).catch(() => {});
+    }
     next(err);
   }
 });

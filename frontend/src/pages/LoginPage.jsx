@@ -1,336 +1,289 @@
 import { useState } from 'react';
-import { useNavigate } from 'react-router-dom';
-import { Building2, ShieldCheck, ArrowRight, Eye, EyeOff, Sparkles, CheckCircle2 } from 'lucide-react';
+import { Link, useNavigate } from 'react-router-dom';
+import {
+  Building2,
+  FileText,
+  Filter,
+  FileDown,
+  Mail,
+  Lock,
+  Eye,
+  EyeOff,
+  ArrowRight,
+  ShieldCheck,
+} from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 
 export default function LoginPage() {
-  const { login, register } = useAuth();
+  const { login } = useAuth();
   const navigate = useNavigate();
-
-  const [mode, setMode] = useState('login'); // 'login' | 'register'
-  const [email, setEmail] = useState('admin@invoicehub.in');
-  const [password, setPassword] = useState('password123');
-  const [name, setName] = useState('');
-  const [companyName, setCompanyName] = useState('');
-  const [gstin, setGstin] = useState('');
-  const [stateCode, setStateCode] = useState('27');
-  const [stateName, setStateName] = useState('Maharashtra');
+  const [identifier, setIdentifier] = useState('');
+  const [password, setPassword] = useState('');
+  const [remember, setRemember] = useState(false);
   const [showPassword, setShowPassword] = useState(false);
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
-  const [submitting, setSubmitting] = useState(false);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
-    setSubmitting(true);
+    setLoading(true);
     try {
-      if (mode === 'login') {
-        await login(email, password);
-      } else {
-        await register({ name, email, password, companyName, gstin, stateCode, stateName });
-      }
+      await login(identifier.trim(), password);
       navigate('/dashboard');
     } catch (err) {
-      setError(err.response?.data?.message || 'Authentication failed. Please check your credentials.');
+      setError(
+        err.response?.data?.message ||
+          err.message ||
+          'Authentication failed. Please check your credentials.'
+      );
     } finally {
-      setSubmitting(false);
+      setLoading(false);
     }
   };
 
-  const fillDemo = () => {
-    setMode('login');
-    setEmail('admin@invoicehub.in');
-    setPassword('password123');
-    setError('');
-  };
-
   return (
-    <div className="min-h-screen grid lg:grid-cols-2 bg-[#F8F9FA]">
-      {/* Left Side: Branding, Headline & Dashboard Preview */}
-      <div className="bg-[#161920] text-white p-8 lg:p-12 flex flex-col justify-between relative overflow-hidden">
-        {/* Subtle burgundy ambient accent */}
-        <div className="absolute -top-24 -right-24 w-96 h-96 bg-[#7F1D2E]/30 rounded-full blur-3xl pointer-events-none" />
-        <div className="absolute -bottom-32 -left-24 w-96 h-96 bg-[#8C1D38]/20 rounded-full blur-3xl pointer-events-none" />
-
-        <div className="relative z-10">
+    <div className="flex min-h-dvh bg-[#FAF7F5]">
+      {/* LEFT PANEL: Exact 52% Dark Gradient & Laptop Mockup */}
+      <section className="relative hidden w-[52%] overflow-hidden bg-[#12161f] lg:flex lg:flex-col">
+        <div
+          className="pointer-events-none absolute inset-0"
+          style={{
+            background:
+              'radial-gradient(70% 55% at 85% 100%, rgba(194, 65, 12, 0.45) 0%, transparent 60%), radial-gradient(60% 50% at 0% 0%, rgba(138, 31, 50, 0.35) 0%, transparent 60%), linear-gradient(160deg, rgb(27, 32, 48) 0%, rgb(18, 22, 31) 100%)',
+          }}
+        />
+        <div className="relative flex flex-1 flex-col px-12 pb-0 pt-12 xl:px-16">
           {/* Logo */}
-          <div className="flex items-center gap-3">
-            <div className="w-10 h-10 rounded-xl bg-[#8C1D38] flex items-center justify-center font-bold text-lg shadow-lg">
-              IH
-            </div>
-            <div>
-              <span className="text-xl font-bold tracking-tight block leading-none">InvoiceHub</span>
-              <span className="text-xs text-slate-400">Multi-Company GST Portal</span>
+          <div className="flex min-w-0 items-center gap-2.5">
+            <img
+              alt="InvoiceHub"
+              className="h-10 w-10 shrink-0 object-contain"
+              src="/brand/logo-mark.png"
+              onError={(e) => {
+                e.currentTarget.src = 'https://invoicehub.techluminix.com/brand/logo-mark.png';
+              }}
+            />
+            <div className="min-w-0 leading-none">
+              <p className="text-[22px] font-extrabold tracking-tight text-white">
+                Invoice<span className="text-[#e15b64]">Hub</span>
+              </p>
+              <p className="mt-1 truncate text-[7px] font-medium uppercase tracking-[0.04em] text-slate-400">
+                Multi-company invoicing portal
+              </p>
             </div>
           </div>
 
-          {/* Headline */}
-          <div className="mt-12 max-w-lg">
-            <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white/10 text-xs font-medium text-rose-200 border border-white/10">
-              <Sparkles className="w-3.5 h-3.5 text-rose-300" />
-              FMCG & Wholesale GST Distribution
-            </span>
-            <h1 className="text-3xl lg:text-4xl font-bold tracking-tight mt-4 leading-tight text-white">
-              Manage Invoices Across Multiple Companies
-            </h1>
-            <p className="text-slate-400 text-sm lg:text-base mt-3 leading-relaxed">
-              Switch seamlessly between GSTIN entities, auto-compute CGST/SGST & IGST, convert field
-              sales orders, and reconcile shop credit ledgers in real time.
-            </p>
-          </div>
+          {/* Heading & Subtitle */}
+          <h1 className="mt-12 max-w-xl text-4xl font-bold leading-[1.1] tracking-tight text-white xl:text-5xl">
+            Manage Invoices Across Multiple Companies
+          </h1>
+          <p className="mt-5 max-w-lg text-lg text-slate-300">
+            Create, manage and track your invoices, clients and products — all in one place.
+          </p>
 
-          {/* Dashboard Preview Card */}
-          <div className="mt-8 bg-[#1E222B] border border-white/10 rounded-2xl p-5 shadow-2xl">
-            <div className="flex items-center justify-between border-b border-white/10 pb-3 mb-4">
-              <div className="flex items-center gap-2">
-                <div className="w-6 h-6 rounded-md bg-[#7F1D2E] flex items-center justify-center">
-                  <Building2 className="w-3.5 h-3.5 text-white" />
-                </div>
-                <div>
-                  <p className="text-xs font-semibold text-white">Demo Company</p>
-                  <p className="text-[10px] text-slate-400 font-mono">GSTIN: 27AABCD1234E1Z5 · State 27</p>
-                </div>
-              </div>
-              <span className="px-2 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-semibold">
-                Live Preview
+          {/* 4 Feature Icons in Single Row */}
+          <ul className="mt-9 grid max-w-xl grid-cols-4 gap-2">
+            <li className="flex flex-col items-center gap-2.5 text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/25 text-white">
+                <Building2 className="h-5 w-5" />
               </span>
-            </div>
+              <span className="text-[13px] leading-snug text-slate-300">
+                Multi-Company Support
+              </span>
+            </li>
+            <li className="flex flex-col items-center gap-2.5 text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/25 text-white">
+                <FileText className="h-5 w-5" />
+              </span>
+              <span className="text-[13px] leading-snug text-slate-300">
+                Easy Invoice Creation
+              </span>
+            </li>
+            <li className="flex flex-col items-center gap-2.5 text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/25 text-white">
+                <Filter className="h-5 w-5" />
+              </span>
+              <span className="text-[13px] leading-snug text-slate-300">
+                Advanced Filtering
+              </span>
+            </li>
+            <li className="flex flex-col items-center gap-2.5 text-center">
+              <span className="flex h-12 w-12 items-center justify-center rounded-full border border-white/25 text-white">
+                <FileDown className="h-5 w-5" />
+              </span>
+              <span className="text-[13px] leading-snug text-slate-300">
+                PDF Generation &amp; Download
+              </span>
+            </li>
+          </ul>
 
-            <div className="grid grid-cols-3 gap-3 mb-4">
-              <div className="bg-white/5 rounded-lg p-3 border border-white/5">
-                <p className="text-[10px] text-slate-400">Sales Value</p>
-                <p className="text-sm font-bold text-white mt-0.5 tabular-nums">₹4,82,910</p>
-              </div>
-              <div className="bg-white/5 rounded-lg p-3 border border-white/5">
-                <p className="text-[10px] text-slate-400">Active Shops</p>
-                <p className="text-sm font-bold text-white mt-0.5 tabular-nums">6 Retailers</p>
-              </div>
-              <div className="bg-white/5 rounded-lg p-3 border border-white/5">
-                <p className="text-[10px] text-slate-400">GSTR-1 Ready</p>
-                <p className="text-sm font-bold text-emerald-300 mt-0.5">100% Synced</p>
-              </div>
-            </div>
-
-            {/* Mini Burgundy Bar Chart Preview */}
-            <div className="bg-white/5 rounded-lg p-3 border border-white/5">
-              <div className="flex items-center justify-between mb-2">
-                <span className="text-[11px] font-medium text-slate-300">Monthly Invoice Trend</span>
-                <span className="text-[10px] text-rose-300 font-medium">+18.4% MoM</span>
-              </div>
-              <div className="flex items-end gap-2 h-16 pt-2">
-                {[38, 52, 46, 68, 82, 95].map((h, idx) => (
-                  <div key={idx} className="flex-1 flex flex-col items-center gap-1">
-                    <div
-                      className="w-full rounded-t bg-gradient-to-t from-[#7F1D2E] to-[#A62644]"
-                      style={{ height: `${h}%` }}
-                    />
-                  </div>
-                ))}
-              </div>
-            </div>
+          {/* Exact 3D Laptop Mockup */}
+          <div className="relative mt-auto flex justify-center pt-8">
+            <img
+              alt="InvoiceHub dashboard on a laptop"
+              className="w-full max-w-[640px] object-contain drop-shadow-2xl"
+              src="/brand/login-mockup.png"
+              onError={(e) => {
+                e.currentTarget.src = 'https://invoicehub.techluminix.com/brand/login-mockup.png';
+              }}
+            />
           </div>
         </div>
+      </section>
 
-        <div className="relative z-10 mt-8 flex flex-wrap items-center gap-6 text-xs text-slate-400">
-          <span className="flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            Strict `x-company-id` Isolation
-          </span>
-          <span className="flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            GSTR-1 & GSTR-3B Ready
-          </span>
-          <span className="flex items-center gap-1.5">
-            <CheckCircle2 className="w-3.5 h-3.5 text-emerald-400" />
-            Atomic Stock Deduction
-          </span>
-        </div>
-      </div>
-
-      {/* Right Side: Clean Sign-In Form */}
-      <div className="flex items-center justify-center p-6 sm:p-10 lg:p-16">
-        <div className="w-full max-w-md bg-white border border-slate-200/80 rounded-2xl shadow-sm p-7 sm:p-8">
-          <div className="mb-6">
-            <h2 className="text-2xl font-bold text-slate-900">
-              {mode === 'login' ? 'Sign in to InvoiceHub' : 'Create Company Account'}
+      {/* RIGHT PANEL: Exact Login Card */}
+      <section className="flex flex-1 flex-col items-center justify-center px-4 py-8 sm:px-8">
+        <div className="w-full max-w-[480px]">
+          <div className="rounded-2xl border border-slate-200/70 bg-white px-5 py-7 shadow-xl shadow-slate-200/60 sm:px-10 sm:py-10">
+            <h2 className="text-[28px] font-bold tracking-tight text-slate-900 sm:text-[32px]">
+              Welcome Back
             </h2>
-            <p className="text-sm text-slate-500 mt-1">
-              {mode === 'login'
-                ? 'Access your multi-company GST billing & distribution workspace'
-                : 'Register a new user and primary GSTIN company'}
-            </p>
-          </div>
+            <p className="mt-1 text-slate-500">Login to your account to continue</p>
 
-          {error && (
-            <div className="mb-4 p-3 rounded-lg bg-rose-50 border border-rose-200 text-xs text-[#7F1D2E] font-medium">
-              {error}
-            </div>
-          )}
+            {error && (
+              <div className="mt-4 rounded-lg border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs text-red-700">
+                {error}
+              </div>
+            )}
 
-          <form onSubmit={handleSubmit} className="space-y-4">
-            {mode === 'register' && (
-              <>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Full Name</label>
+            <form className="mt-7 space-y-5" onSubmit={handleSubmit} noValidate>
+              <div className="min-w-0">
+                <label
+                  htmlFor="identifier"
+                  className="mb-1.5 flex items-center gap-1 text-[13px] font-medium text-slate-700"
+                >
+                  Email or Mobile Number
+                </label>
+                <div className="relative flex">
+                  <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate-400">
+                    <Mail className="h-[18px] w-[18px]" />
+                  </span>
                   <input
-                    type="text"
-                    required
-                    value={name}
-                    onChange={(e) => setName(e.target.value)}
-                    placeholder="Rajesh Sharma"
-                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7F1D2E]/20 focus:border-[#7F1D2E]"
+                    id="identifier"
+                    name="identifier"
+                    autoComplete="username"
+                    value={identifier}
+                    onChange={(e) => setIdentifier(e.target.value)}
+                    placeholder="Email, or 10-digit mobile number"
+                    className="block h-12 w-full rounded-lg border border-slate-200 bg-white pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_1px_0_rgb(16_20_29/0.02)] transition-colors focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
                   />
                 </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">Company Name</label>
-                    <input
-                      type="text"
-                      required
-                      value={companyName}
-                      onChange={(e) => setCompanyName(e.target.value)}
-                      placeholder="Sunrise Traders"
-                      className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7F1D2E]/20 focus:border-[#7F1D2E]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">GSTIN</label>
-                    <input
-                      type="text"
-                      required
-                      value={gstin}
-                      onChange={(e) => setGstin(e.target.value.toUpperCase())}
-                      placeholder="27AABCD1234E1Z5"
-                      className="w-full px-3.5 py-2 text-sm font-mono border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7F1D2E]/20 focus:border-[#7F1D2E]"
-                    />
-                  </div>
-                </div>
-                <div className="grid grid-cols-2 gap-3">
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">State Code</label>
-                    <input
-                      type="text"
-                      required
-                      value={stateCode}
-                      onChange={(e) => setStateCode(e.target.value)}
-                      placeholder="27"
-                      className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7F1D2E]/20 focus:border-[#7F1D2E]"
-                    />
-                  </div>
-                  <div>
-                    <label className="block text-xs font-medium text-slate-700 mb-1">State Name</label>
-                    <input
-                      type="text"
-                      required
-                      value={stateName}
-                      onChange={(e) => setStateName(e.target.value)}
-                      placeholder="Maharashtra"
-                      className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7F1D2E]/20 focus:border-[#7F1D2E]"
-                    />
-                  </div>
-                </div>
-              </>
-            )}
+              </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Email Address</label>
-              <input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                placeholder="admin@invoicehub.in"
-                className="w-full px-3.5 py-2.5 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7F1D2E]/20 focus:border-[#7F1D2E]"
-              />
-            </div>
+              <div>
+                <div className="mb-1.5 flex items-center justify-between">
+                  <label htmlFor="password" className="text-[13px] font-medium text-slate-700">
+                    Password
+                  </label>
+                  <Link className="text-[13px] font-medium text-[#8B1D24] hover:underline" to="/forgot-password">
+                    Forgot Password?
+                  </Link>
+                </div>
+                <div className="relative flex">
+                  <span className="pointer-events-none absolute inset-y-0 left-3 flex items-center text-slate-400">
+                    <Lock className="h-[18px] w-[18px]" />
+                  </span>
+                  <input
+                    id="password"
+                    name="password"
+                    type={showPassword ? 'text' : 'password'}
+                    autoComplete="current-password"
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder="Enter your password"
+                    className="block h-12 w-full rounded-lg border border-slate-200 bg-white pl-10 pr-10 text-sm text-slate-900 placeholder:text-slate-400 shadow-[0_1px_0_rgb(16_20_29/0.02)] transition-colors focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
+                  />
+                  <span className="absolute inset-y-0 right-2 flex items-center">
+                    <button
+                      type="button"
+                      onClick={() => setShowPassword(!showPassword)}
+                      className="rounded-md p-1.5 text-slate-400 hover:text-slate-700"
+                      aria-label="Show password"
+                    >
+                      {showPassword ? (
+                        <EyeOff className="h-[18px] w-[18px]" />
+                      ) : (
+                        <Eye className="h-[18px] w-[18px]" />
+                      )}
+                    </button>
+                  </span>
+                </div>
+              </div>
 
-            <div>
-              <label className="block text-xs font-medium text-slate-700 mb-1">Password</label>
-              <div className="relative">
+              <label
+                htmlFor="remember-me"
+                className="inline-flex cursor-pointer select-none items-center gap-2.5 text-sm text-slate-700"
+              >
                 <input
-                  type={showPassword ? 'text' : 'password'}
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="w-full px-3.5 py-2.5 pr-10 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#7F1D2E]/20 focus:border-[#7F1D2E]"
+                  id="remember-me"
+                  type="checkbox"
+                  name="remember"
+                  checked={remember}
+                  onChange={(e) => setRemember(e.target.checked)}
+                  className="h-4 w-4 cursor-pointer rounded border-slate-300 accent-[#8B1D24] focus-visible:ring-2 focus-visible:ring-[#8B1D24]/30"
                 />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword((s) => !s)}
-                  className="absolute right-3 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
-              </div>
-            </div>
+                Remember me
+              </label>
 
-            <button
-              type="submit"
-              disabled={submitting}
-              className="w-full py-2.5 px-4 rounded-lg bg-[#7F1D2E] hover:bg-[#8C1D38] text-white text-sm font-semibold shadow-sm transition-colors flex items-center justify-center gap-2 disabled:opacity-60"
-            >
-              {submitting ? 'Authenticating...' : mode === 'login' ? 'Sign In to Portal' : 'Create Account'}
-              <ArrowRight className="w-4 h-4" />
-            </button>
-          </form>
+              <button
+                type="submit"
+                disabled={loading}
+                className="inline-flex h-12 w-full shrink-0 cursor-pointer select-none items-center justify-between gap-2 whitespace-nowrap rounded-xl bg-[#8B1D24] px-5 text-[15px] font-medium text-white shadow-sm transition-colors hover:bg-[#73161C] disabled:cursor-not-allowed disabled:opacity-60"
+              >
+                <span className="flex-1 text-center">{loading ? 'Logging in...' : 'Login'}</span>
+                <ArrowRight className="h-5 w-5" />
+              </button>
+            </form>
 
-          {mode === 'login' && (
-            <div className="mt-5 p-3.5 rounded-xl bg-slate-50 border border-slate-200/80">
-              <div className="flex items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ShieldCheck className="w-4 h-4 text-[#7F1D2E] shrink-0" />
-                  <div>
-                    <p className="text-xs font-semibold text-slate-800">Demo Credentials Ready</p>
-                    <p className="text-[11px] text-slate-500 font-mono">
-                      admin@invoicehub.in / password123
-                    </p>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={fillDemo}
-                  className="px-2.5 py-1 rounded-md bg-white border border-slate-200 text-[11px] font-medium text-slate-700 hover:bg-slate-100"
-                >
-                  Auto-fill
-                </button>
-              </div>
-            </div>
-          )}
-
-          <div className="mt-6 text-center text-xs text-slate-500">
-            {mode === 'login' ? (
-              <>
-                Need a separate workspace?{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('register');
-                    setError('');
-                  }}
-                  className="font-semibold text-[#7F1D2E] hover:underline"
-                >
-                  Register new company
-                </button>
-              </>
-            ) : (
-              <>
-                Already have an account?{' '}
-                <button
-                  type="button"
-                  onClick={() => {
-                    setMode('login');
-                    setError('');
-                  }}
-                  className="font-semibold text-[#7F1D2E] hover:underline"
-                >
-                  Sign in
-                </button>
-              </>
-            )}
+            {/* ONLY CHANGE: Register new company instead of Contact Administrator */}
+            <p className="mt-7 text-center text-sm text-slate-600">
+              Don&apos;t have an account?{' '}
+              <Link className="font-semibold text-[#8B1D24] hover:underline" to="/register">
+                Register new company
+              </Link>
+            </p>
           </div>
+
+          {/* Trust Badges */}
+          <ul className="mt-8 grid grid-cols-3 gap-2 text-xs text-slate-600 sm:text-sm">
+            <li className="flex flex-col items-center gap-1.5 text-center sm:flex-row sm:text-left">
+              <ShieldCheck className="h-6 w-6 shrink-0 text-slate-700" />
+              Secure Access
+            </li>
+            <li className="flex flex-col items-center gap-1.5 text-center sm:flex-row sm:text-left">
+              <Building2 className="h-6 w-6 shrink-0 text-slate-700" />
+              Multi-Company Management
+            </li>
+            <li className="flex flex-col items-center gap-1.5 text-center sm:flex-row sm:text-left">
+              <FileDown className="h-6 w-6 shrink-0 text-slate-700" />
+              PDF Export Ready
+            </li>
+          </ul>
+
+          {/* Footer */}
+          <p className="mt-8 text-center text-xs text-slate-500">
+            © 2026 TechLuminix Private Limited. All rights reserved. ·{' '}
+            <a
+              href="https://techluminix.com"
+              target="_blank"
+              rel="noopener noreferrer"
+              className="font-medium text-[#8B1D24] underline-offset-2 hover:underline"
+            >
+              Made by TechLuminix
+            </a>
+          </p>
+          <p className="mt-2 text-center text-xs text-slate-500">
+            <Link className="hover:text-[#8B1D24] hover:underline" to="/privacy">
+              Privacy Policy
+            </Link>{' '}
+            ·{' '}
+            <Link className="hover:text-[#8B1D24] hover:underline" to="/delete-account">
+              Delete Account
+            </Link>
+          </p>
         </div>
-      </div>
+      </section>
     </div>
   );
 }
