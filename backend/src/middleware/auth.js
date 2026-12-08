@@ -1,6 +1,7 @@
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Company from '../models/Company.js';
+import { getJwtSecret } from '../utils/jwtSecret.js';
 
 export const authenticate = async (req, res, next) => {
   try {
@@ -10,7 +11,7 @@ export const authenticate = async (req, res, next) => {
     }
 
     const token = authHeader.split(' ')[1];
-    const decoded = jwt.verify(token, process.env.JWT_SECRET || 'invoicehub_super_secret_jwt_key_2026');
+    const decoded = jwt.verify(token, getJwtSecret());
 
     const user = await User.findById(decoded.userId).select('-password');
     if (!user || !user.isActive) {

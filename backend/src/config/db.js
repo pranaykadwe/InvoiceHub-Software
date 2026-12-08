@@ -15,8 +15,12 @@ export const connectDB = async () => {
     return connectionPromise;
   }
 
-  const uri = process.env.MONGO_URI || 'mongodb://127.0.0.1:27017/invoicehub';
   const isServerlessProd = Boolean(process.env.VERCEL) || process.env.NODE_ENV === 'production';
+  const uri = process.env.MONGO_URI || (isServerlessProd ? '' : 'mongodb://127.0.0.1:27017/invoicehub');
+
+  if (!uri) {
+    throw new Error('MONGO_URI environment variable is required in production');
+  }
 
   connectionPromise = (async () => {
     try {

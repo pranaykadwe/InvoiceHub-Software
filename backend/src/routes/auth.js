@@ -3,13 +3,14 @@ import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Company from '../models/Company.js';
 import { authenticate } from '../middleware/auth.js';
+import { getJwtSecret } from '../utils/jwtSecret.js';
 
 const router = express.Router();
 
 const signToken = (user) =>
   jwt.sign(
     { userId: user._id, companyId: user.companyId, role: user.role },
-    process.env.JWT_SECRET || 'invoicehub_super_secret_jwt_key_2026',
+    getJwtSecret(),
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
 

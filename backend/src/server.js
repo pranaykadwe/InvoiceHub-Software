@@ -118,7 +118,7 @@ app.use((err, req, res, next) => {
 });
 
 // Run standalone HTTP server locally; on Vercel Serverless Functions, export app only
-if (!process.env.VERCEL && process.env.NODE_ENV !== 'production') {
+if (!process.env.VERCEL) {
   ensureInitialized()
     .then(() => {
       app.listen(PORT, () => {
