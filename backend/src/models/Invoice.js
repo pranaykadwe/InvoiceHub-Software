@@ -75,7 +75,11 @@ const invoiceSchema = new mongoose.Schema(
     grandTotal: { type: Number, required: true },
     amountPaid: { type: Number, default: 0 },
     balanceDue: { type: Number, required: true },
-    status: { type: String, enum: ['PAID', 'PARTIAL', 'UNPAID', 'OVERDUE'], default: 'UNPAID' },
+    status: {
+      type: String,
+      enum: ['PAID', 'PARTIAL', 'UNPAID', 'OVERDUE', 'CANCELLED', 'DRAFT'],
+      default: 'UNPAID',
+    },
     notes: { type: String, default: '' },
   },
   { timestamps: true }

@@ -79,17 +79,26 @@ router.get('/', async (req, res, next) => {
     let paidCount = 0;
     let pendingCount = 0;
     let overdueCount = 0;
-    const cancelledCount = 0;
-    const draftCount = 0;
+    let cancelledCount = 0;
+    let draftCount = 0;
 
     const shopAggMap = new Map();
 
     for (const inv of periodInvoices) {
+      const invDate = new Date(inv.invoiceDate);
+      if (inv.status === 'CANCELLED') {
+        cancelledCount += 1;
+        continue;
+      }
+      if (inv.status === 'DRAFT') {
+        draftCount += 1;
+        continue;
+      }
+
       salesValue += inv.grandTotal || 0;
       totalCollected += inv.amountPaid || 0;
       totalOutstanding += inv.balanceDue || 0;
 
-      const invDate = new Date(inv.invoiceDate);
       if (invDate >= startOfToday && invDate <= endOfToday) {
         todayInvoicesCount += 1;
         todaySalesValue += inv.grandTotal || 0;
