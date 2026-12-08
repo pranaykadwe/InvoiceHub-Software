@@ -19,7 +19,12 @@ export const createInvoiceAtomic = async ({
   salesmanId = null,
   vehicleId = null,
   beatId = null,
+  principalId = null,
   salesOrderId = null,
+  transportMode = '',
+  ewayBillNo = '',
+  invoiceDiscountType = 'NONE',
+  invoiceDiscountValue = 0,
   notes = '',
 }) => {
   if (!rawItems || !Array.isArray(rawItems) || rawItems.length === 0) {
@@ -53,6 +58,8 @@ export const createInvoiceAtomic = async ({
       shopStateCode: shop.stateCode,
       rawItems,
       productMap,
+      invoiceDiscountType,
+      invoiceDiscountValue,
     });
   } catch (calcErr) {
     calcErr.statusCode = 400;
@@ -122,7 +129,13 @@ export const createInvoiceAtomic = async ({
       salesmanId: salesmanId || null,
       vehicleId: vehicleId || null,
       beatId: beatId || shop.beatId || null,
+      principalId: principalId || null,
       salesOrderId: salesOrderId || null,
+      transportMode: transportMode || '',
+      ewayBillNo: ewayBillNo || '',
+      invoiceDiscountType: invoiceDiscountType || 'NONE',
+      invoiceDiscountValue: Number(invoiceDiscountValue || 0),
+      grossAmount: computed.grossAmount,
       items: computed.items,
       hsnSummary: computed.hsnSummary,
       subtotal: computed.subtotal,

@@ -94,7 +94,12 @@ router.post('/', async (req, res, next) => {
       salesmanId: req.body.salesmanId || null,
       vehicleId: req.body.vehicleId || null,
       beatId: req.body.beatId || null,
+      principalId: req.body.principalId || null,
       salesOrderId: req.body.salesOrderId || null,
+      transportMode: req.body.transportMode || '',
+      ewayBillNo: req.body.ewayBillNo || '',
+      invoiceDiscountType: req.body.invoiceDiscountType || 'NONE',
+      invoiceDiscountValue: req.body.invoiceDiscountValue || 0,
       notes: req.body.notes || '',
     });
 

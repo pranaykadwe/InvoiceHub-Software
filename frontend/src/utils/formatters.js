@@ -64,3 +64,60 @@ export const downloadCSV = (filename, headers, rows) => {
   a.click();
   URL.revokeObjectURL(url);
 };
+
+const ONES = [
+  '',
+  'One',
+  'Two',
+  'Three',
+  'Four',
+  'Five',
+  'Six',
+  'Seven',
+  'Eight',
+  'Nine',
+  'Ten',
+  'Eleven',
+  'Twelve',
+  'Thirteen',
+  'Fourteen',
+  'Fifteen',
+  'Sixteen',
+  'Seventeen',
+  'Eighteen',
+  'Nineteen',
+];
+const TENS = ['', '', 'Twenty', 'Thirty', 'Forty', 'Fifty', 'Sixty', 'Seven', 'Eighty', 'Ninety'];
+TENS[7] = 'Seventy';
+
+const twoDigitsToWords = (num) => {
+  if (num < 20) return ONES[num];
+  return `${TENS[Math.floor(num / 10)]}${num % 10 ? ` ${ONES[num % 10]}` : ''}`;
+};
+
+const threeDigitsToWords = (num) => {
+  const hundreds = Math.floor(num / 100);
+  const rem = num % 100;
+  const parts = [];
+  if (hundreds) parts.push(`${ONES[hundreds]} Hundred`);
+  if (rem) parts.push(twoDigitsToWords(rem));
+  return parts.join(' ');
+};
+
+export const numberToIndianWords = (amount) => {
+  const n = Math.round(Math.max(0, Number(amount || 0)));
+  if (n === 0) return 'Rupees Zero Only';
+
+  const crore = Math.floor(n / 10000000);
+  const lakh = Math.floor((n % 10000000) / 100000);
+  const thousand = Math.floor((n % 100000) / 1000);
+  const rest = n % 1000;
+
+  const parts = [];
+  if (crore) parts.push(`${twoDigitsToWords(crore)} Crore`);
+  if (lakh) parts.push(`${twoDigitsToWords(lakh)} Lakh`);
+  if (thousand) parts.push(`${twoDigitsToWords(thousand)} Thousand`);
+  if (rest) parts.push(threeDigitsToWords(rest));
+
+  return `Rupees ${parts.join(' ')} Only`;
+};
