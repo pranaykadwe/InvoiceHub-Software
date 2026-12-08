@@ -1,6 +1,7 @@
 import express from 'express';
 import cors from 'cors';
 import dotenv from 'dotenv';
+import mongoose from 'mongoose';
 import { connectDB, isMemoryDb } from './config/db.js';
 import authRoutes from './routes/auth.js';
 import companyRoutes from './routes/companies.js';
@@ -22,11 +23,74 @@ dotenv.config();
 const app = express();
 const PORT = process.env.PORT || 5000;
 
-app.use(cors());
+const allowedOrigins = process.env.FRONTEND_URL
+  ? process.env.FRONTEND_URL.split(',')
+      .map((o) => o.trim().replace(/\/+$/, ''))
+      .filter(Boolean)
+  : '*';
+
+app.use(
+  cors({
+    origin: (origin, callback) => {
+      if (!origin || allowedOrigins === '*' || allowedOrigins.includes(origin)) {
+        return callback(null, true);
+      }
+      return callback(new Error(`CORS blocked for origin: ${origin}`));
+    },
+    credentials: true,
+    methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
+    allowedHeaders: ['Content-Type', 'Authorization', 'x-company-id'],
+  })
+);
 app.use(express.json({ limit: '5mb' }));
 
-app.get('/api/health', (req, res) => {
-  res.json({ ok: true, service: 'InvoiceHub API', memoryDb: isMemoryDb() });
+let initPromise = null;
+const ensureInitialized = async () => {
+  if (mongoose.connection.readyState === 1 && initPromise) {
+    return initPromise;
+  }
+  if (!initPromise) {
+    initPromise = (async () => {
+      const { usingMemoryDb } = await connectDB();
+      const userCount = await User.countDocuments();
+      if (usingMemoryDb || (userCount === 0 && process.env.AUTO_SEED_FALLBACK !== 'false')) {
+        console.log('No existing data detected. Seeding Demo Company & initial GST dataset...');
+        await seedDatabase({ clearExisting: false });
+      }
+    })().catch((err) => {
+      initPromise = null;
+      throw err;
+    });
+  }
+  return initPromise;
+};
+
+app.get('/', (req, res) => {
+  res.json({ ok: true, service: 'InvoiceHub API', status: 'running' });
+});
+
+app.get('/api/health', async (req, res, next) => {
+  try {
+    await ensureInitialized();
+    res.json({
+      ok: true,
+      service: 'InvoiceHub API',
+      memoryDb: isMemoryDb(),
+      dbReadyState: mongoose.connection.readyState,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// Ensure MongoDB connection is ready on every serverless /api invocation
+app.use('/api', async (req, res, next) => {
+  try {
+    await ensureInitialized();
+    next();
+  } catch (err) {
+    next(err);
+  }
 });
 
 app.use('/api/auth', authRoutes);
@@ -53,22 +117,18 @@ app.use((err, req, res, next) => {
   });
 });
 
-const startServer = async () => {
-  const { usingMemoryDb } = await connectDB();
+// Run standalone HTTP server locally; on Vercel Serverless Functions, export app only
+if (!process.env.VERCEL && process.env.NODE_ENV !== 'production') {
+  ensureInitialized()
+    .then(() => {
+      app.listen(PORT, () => {
+        console.log(`InvoiceHub API server listening on http://localhost:${PORT}`);
+      });
+    })
+    .catch((err) => {
+      console.error('Failed to start server:', err);
+      process.exit(1);
+    });
+}
 
-  // Auto-seed if using embedded memory DB or if database has no users yet
-  const userCount = await User.countDocuments();
-  if (usingMemoryDb || (userCount === 0 && process.env.AUTO_SEED_FALLBACK !== 'false')) {
-    console.log('No existing data detected. Seeding Demo Company & initial GST dataset...');
-    await seedDatabase({ clearExisting: false });
-  }
-
-  app.listen(PORT, () => {
-    console.log(`InvoiceHub API server listening on http://localhost:${PORT}`);
-  });
-};
-
-startServer().catch((err) => {
-  console.error('Failed to start server:', err);
-  process.exit(1);
-});
+export default app;
