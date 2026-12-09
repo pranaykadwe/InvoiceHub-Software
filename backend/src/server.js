@@ -136,16 +136,12 @@ app.use((err, req, res, next) => {
 
 // Run standalone HTTP server locally; on Vercel Serverless Functions, export app only
 if (!process.env.VERCEL) {
-  ensureInitialized()
-    .then(() => {
-      app.listen(PORT, () => {
-        console.log(`InvoiceHub API server listening on http://localhost:${PORT}`);
-      });
-    })
-    .catch((err) => {
-      console.error('Failed to start server:', err);
-      process.exit(1);
-    });
+  app.listen(PORT, () => {
+    console.log(`InvoiceHub API server listening on http://localhost:${PORT}`);
+  });
+  ensureInitialized().catch((err) => {
+    console.error('Failed to initialize MongoDB:', err);
+  });
 }
 
 export default app;

@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import Product from '../models/Product.js';
 import Principal from '../models/Principal.js';
 import StockLedger from '../models/StockLedger.js';
@@ -26,9 +27,15 @@ const formatLedgerLabel = (entry) => {
 // GET /api/stock
 router.get('/', async (req, res, next) => {
   try {
-    const { search, principalId, status } = req.query;
+    const { search, principalId, status, filter } = req.query;
+    const statusFilter = String(filter || status || 'all').toLowerCase();
     const query = { companyId: req.companyId, isActive: { $ne: false } };
-    if (principalId && principalId !== 'ALL' && principalId !== 'undefined') {
+    if (
+      principalId &&
+      principalId !== 'ALL' &&
+      principalId !== 'undefined' &&
+      mongoose.Types.ObjectId.isValid(principalId)
+    ) {
       query.principalId = principalId;
     }
     if (search && search.trim()) {
@@ -62,15 +69,18 @@ router.get('/', async (req, res, next) => {
       const cases = Math.floor(qty / upc);
       const looseUnits = qty % upc;
       const saleValue = round2(qty * Number(obj.rate || 0));
-      const stockValue = round2(qty * Number(obj.purchaseRate || obj.rate || 0));
+      const costValue = round2(qty * Number(obj.purchaseRate || obj.rate || 0));
 
       return {
         ...obj,
+        inStockPieces: qty,
         isTracked,
         cases,
         looseUnits,
+        loosePieces: looseUnits,
         saleValue,
-        stockValue,
+        stockValue: saleValue,
+        costValue,
         isLowStock: isTracked && qty <= Number(obj.minStockLevel || 0),
         lastChange: latest
           ? {
@@ -84,29 +94,37 @@ router.get('/', async (req, res, next) => {
       };
     });
 
+    const trackedCount = enriched.filter((p) => p.isTracked).length;
+    const outOfStockCount = enriched.filter((p) => p.isTracked && p.stockQty <= 0).length;
+    const totalSaleValue = round2(enriched.reduce((sum, p) => sum + p.saleValue, 0));
+
     const summary = {
+      productsTracked: trackedCount,
+      outOfStock: outOfStockCount,
+      totalValue: totalSaleValue,
       totalSkus: enriched.length,
-      trackedCount: enriched.filter((p) => p.isTracked).length,
-      outOfStockCount: enriched.filter((p) => p.isTracked && p.stockQty <= 0).length,
+      trackedCount,
+      outOfStockCount,
       untrackedCount: enriched.filter((p) => !p.isTracked).length,
       totalUnits: enriched.reduce((sum, p) => sum + p.stockQty, 0),
-      totalSaleValue: round2(enriched.reduce((sum, p) => sum + p.saleValue, 0)),
-      totalStockValue: round2(enriched.reduce((sum, p) => sum + p.stockValue, 0)),
+      totalSaleValue,
+      totalStockValue: round2(enriched.reduce((sum, p) => sum + p.costValue, 0)),
       lowStockCount: enriched.filter((p) => p.isLowStock).length,
     };
 
-    if (status === 'tracked') {
+    if (statusFilter === 'tracked') {
       enriched = enriched.filter((p) => p.isTracked);
-    } else if (status === 'out') {
+    } else if (statusFilter === 'out') {
       enriched = enriched.filter((p) => p.isTracked && p.stockQty <= 0);
-    } else if (status === 'untracked') {
+    } else if (statusFilter === 'untracked') {
       enriched = enriched.filter((p) => !p.isTracked);
     }
 
     res.json({
+      summary,
+      items: enriched,
       products: enriched,
       principals,
-      summary,
     });
   } catch (err) {
     next(err);
@@ -118,15 +136,17 @@ router.post('/adjust', async (req, res, next) => {
   try {
     const {
       productId,
-      mode = 'SET', // 'SET' | 'ADD' | 'SUBTRACT'
+      mode,
+      type,
       cases = 0,
-      looseUnits = 0,
+      looseUnits,
+      pieces,
       reason = 'Count correction',
       date,
     } = req.body;
 
-    if (!productId) {
-      return res.status(400).json({ message: 'Product ID is required' });
+    if (!productId || !mongoose.Types.ObjectId.isValid(productId)) {
+      return res.status(400).json({ message: 'Valid productId is required' });
     }
 
     const product = await Product.findOne({ _id: productId, companyId: req.companyId });
@@ -136,14 +156,18 @@ router.post('/adjust', async (req, res, next) => {
 
     const upc = Math.max(1, Number(product.unitsPerCase || 1));
     const inputCases = Math.max(0, Math.floor(Number(cases || 0)));
-    const inputPcs = Math.max(0, Math.floor(Number(looseUnits || 0)));
+    const inputPcs = Math.max(
+      0,
+      Math.floor(Number(looseUnits !== undefined ? looseUnits : pieces || 0))
+    );
     const deltaOrTargetUnits = inputCases * upc + inputPcs;
     const prevQty = Math.max(0, Number(product.stockQty || 0));
+    const opMode = String(mode || type || 'SET').toUpperCase();
 
     let nextQty = prevQty;
-    if (mode === 'ADD') {
+    if (opMode === 'ADD' || opMode === 'INWARD') {
       nextQty = prevQty + deltaOrTargetUnits;
-    } else if (mode === 'SUBTRACT') {
+    } else if (opMode === 'SUBTRACT' || opMode === 'REMOVE' || opMode === 'OUTWARD') {
       nextQty = Math.max(0, prevQty - deltaOrTargetUnits);
     } else {
       nextQty = deltaOrTargetUnits;
@@ -286,6 +310,9 @@ router.post('/inward', async (req, res, next) => {
 // GET /api/stock/:productId/ledger
 router.get('/:productId/ledger', async (req, res, next) => {
   try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.productId)) {
+      return res.status(400).json({ message: 'Invalid product ID' });
+    }
     const product = await Product.findOne({
       _id: req.params.productId,
       companyId: req.companyId,

@@ -108,7 +108,7 @@ export default function StockPage() {
     return () => clearTimeout(t);
   }, [search]);
 
-  const requestWithRetry = useCallback(async (fn, retries = 5, delayMs = 900) => {
+  const requestWithRetry = useCallback(async (fn, retries = 8, delayMs = 1000) => {
     for (let attempt = 0; attempt < retries; attempt += 1) {
       try {
         return await fn();
@@ -130,16 +130,85 @@ export default function StockPage() {
     try {
       const params = {
         status: stockStatus,
+        filter: stockStatus,
       };
       if (activeCompany?._id) params._company = activeCompany._id;
       if (debouncedSearch.trim()) params.search = debouncedSearch.trim();
       if (principalId) params.principalId = principalId;
 
       const res = await requestWithRetry(() => api.get('/stock', { params }));
-      setProducts(res.data?.products || []);
-      setPrincipals(res.data?.principals || []);
+      const rawList = Array.isArray(res.data)
+        ? res.data
+        : res.data?.items || res.data?.products || [];
+
+      const normalizedList = rawList.map((item) => {
+        const upc = Math.max(1, Number(item.unitsPerCase ?? item.pcsPerCase ?? 1));
+        const qty = Math.max(0, Number(item.inStockPieces ?? item.stockQty ?? 0));
+        const cases = item.cases !== undefined ? Number(item.cases) : Math.floor(qty / upc);
+        const loose =
+          item.loosePieces !== undefined
+            ? Number(item.loosePieces)
+            : item.looseUnits !== undefined
+            ? Number(item.looseUnits)
+            : qty % upc;
+        const val = Number(item.saleValue ?? item.stockValue ?? qty * Number(item.rate || 0));
+        const isTracked = item.isTracked !== undefined ? Boolean(item.isTracked) : qty > 0;
+        return {
+          ...item,
+          unitsPerCase: upc,
+          stockQty: qty,
+          inStockPieces: qty,
+          cases,
+          looseUnits: loose,
+          loosePieces: loose,
+          saleValue: val,
+          stockValue: val,
+          isTracked,
+        };
+      });
+
+      setProducts(normalizedList);
+
+      if (Array.isArray(res.data?.principals)) {
+        setPrincipals(res.data.principals);
+      } else {
+        const seen = new Map();
+        for (const item of normalizedList) {
+          if (item.principalId?._id && !seen.has(item.principalId._id)) {
+            seen.set(item.principalId._id, item.principalId);
+          }
+        }
+        if (seen.size > 0) setPrincipals(Array.from(seen.values()));
+      }
+
       if (res.data?.summary) {
-        setSummary(res.data.summary);
+        const s = res.data.summary;
+        setSummary({
+          totalSkus: s.totalSkus ?? normalizedList.length,
+          trackedCount: s.trackedCount ?? s.productsTracked ?? 0,
+          outOfStockCount: s.outOfStockCount ?? s.outOfStock ?? 0,
+          untrackedCount:
+            s.untrackedCount ?? normalizedList.filter((p) => !p.isTracked).length,
+          totalUnits:
+            s.totalUnits ?? normalizedList.reduce((acc, p) => acc + p.stockQty, 0),
+          totalSaleValue: s.totalSaleValue ?? s.totalValue ?? 0,
+          totalStockValue: s.totalStockValue ?? s.totalValue ?? 0,
+        });
+      } else {
+        const trackedCount = normalizedList.filter((p) => p.isTracked).length;
+        const outOfStockCount = normalizedList.filter(
+          (p) => p.isTracked && p.stockQty <= 0
+        ).length;
+        const totalSaleValue = normalizedList.reduce((acc, p) => acc + p.saleValue, 0);
+        setSummary({
+          totalSkus: normalizedList.length,
+          trackedCount,
+          outOfStockCount,
+          untrackedCount: normalizedList.length - trackedCount,
+          totalUnits: normalizedList.reduce((acc, p) => acc + p.stockQty, 0),
+          totalSaleValue,
+          totalStockValue: totalSaleValue,
+        });
       }
     } catch (err) {
       setErrorBanner(err?.response?.data?.message || 'Failed to load stock inventory.');
