@@ -397,20 +397,22 @@ router.get('/analytics-overview', async (req, res, next) => {
   }
 });
 
-// GET /api/reports/daily-sales-bills
-router.get('/daily-sales-bills', async (req, res, next) => {
+// GET /api/reports/daily-sales-bills (and /api/reports/daily-sales alias)
+const handleDailySalesBills = async (req, res, next) => {
   try {
     const companyId = req.companyId;
-    const { date, beatId, salesmanId, vehicleId, search } = req.query;
+    const { date, startDate, endDate, principalId, beatId, salesmanId, vehicleId, search } = req.query;
 
-    const targetDate = date ? new Date(date) : new Date();
-    const startOfDay = new Date(targetDate);
+    const rangeStart = startDate || date;
+    const rangeEnd = endDate || date;
+    const startOfDay = rangeStart ? new Date(rangeStart) : new Date();
     startOfDay.setHours(0, 0, 0, 0);
-    const endOfDay = new Date(targetDate);
+    const endOfDay = rangeEnd ? new Date(rangeEnd) : new Date(startOfDay);
     endOfDay.setHours(23, 59, 59, 999);
 
     const query = {
       companyId,
+      status: { $nin: ['CANCELLED', 'DRAFT'] },
       invoiceDate: { $gte: startOfDay, $lte: endOfDay },
     };
     if (beatId) query.beatId = beatId;
@@ -421,38 +423,122 @@ router.get('/daily-sales-bills', async (req, res, next) => {
       query.$or = [{ invoiceNumber: regex }, { shopName: regex }, { shopGstin: regex }];
     }
 
-    const bills = await Invoice.find(query)
-      .populate('beatId', 'name areaCode')
-      .populate('salesmanId', 'name employeeCode')
-      .populate('vehicleId', 'vehicleNumber vehicleType')
-      .populate('shopId', 'name gstin')
-      .sort({ invoiceDate: -1, createdAt: -1 });
+    const [rawBills, products, principals] = await Promise.all([
+      Invoice.find(query)
+        .populate('beatId', 'name areaCode')
+        .populate('salesmanId', 'name employeeCode')
+        .populate('vehicleId', 'vehicleNumber vehicleType')
+        .populate('shopId', 'name gstin')
+        .populate('principalId', 'name code')
+        .sort({ invoiceDate: -1, createdAt: -1 }),
+      Product.find({ companyId }).select('principalId'),
+      Principal.find({ companyId }).select('name'),
+    ]);
+
+    const principalNameMap = new Map(principals.map((p) => [p._id.toString(), p.name]));
+    const prodPrincipalMap = new Map(
+      products.map((p) => [p._id.toString(), p.principalId ? p.principalId.toString() : null])
+    );
+
+    let bills = rawBills.map((inv) => {
+      const obj = inv.toObject();
+      let resolvedPrincipalId = obj.principalId?._id?.toString() || null;
+      let principalName = obj.principalId?.name || '';
+      if (!principalName && obj.items?.length) {
+        const firstPid = obj.items[0].productId?.toString();
+        const inferredPrId = firstPid ? prodPrincipalMap.get(firstPid) : null;
+        if (inferredPrId) {
+          resolvedPrincipalId = inferredPrId;
+          principalName = principalNameMap.get(inferredPrId) || '';
+        }
+      }
+      return {
+        ...obj,
+        resolvedPrincipalId,
+        principalName: principalName || '—',
+      };
+    });
+
+    if (principalId) {
+      bills = bills.filter((b) => b.resolvedPrincipalId === principalId);
+    }
+
+    const billIds = bills.map((b) => b._id);
+    const payments = billIds.length
+      ? await Payment.find({ companyId, invoiceId: { $in: billIds } }).select('invoiceId amount mode')
+      : [];
+
+    const paymentMap = new Map();
+    for (const p of payments) {
+      const key = p.invoiceId.toString();
+      const entry = paymentMap.get(key) || { cash: 0, cheque: 0, online: 0 };
+      if (p.mode === 'Cash') entry.cash = round2(entry.cash + p.amount);
+      else if (p.mode === 'Cheque') entry.cheque = round2(entry.cheque + p.amount);
+      else entry.online = round2(entry.online + p.amount);
+      paymentMap.set(key, entry);
+    }
+
+    bills = bills.map((b) => {
+      const pay = paymentMap.get(b._id.toString()) || { cash: 0, cheque: 0, online: 0 };
+      return {
+        ...b,
+        cashPaid: pay.cash,
+        chequePaid: pay.cheque,
+        onlinePaid: pay.online,
+      };
+    });
 
     const summary = bills.reduce(
       (acc, inv) => {
+        const discount = Number(inv.totalDiscount || 0);
+        const taxable = Number(inv.subtotal || 0);
+        const gross = Number(inv.grossAmount || round2(taxable + discount));
         acc.billCount += 1;
-        acc.taxableTotal = round2(acc.taxableTotal + (inv.subtotal || 0));
-        acc.gstTotal = round2(acc.gstTotal + (inv.totalTax || 0));
-        acc.grandTotal = round2(acc.grandTotal + (inv.grandTotal || 0));
-        acc.paidTotal = round2(acc.paidTotal + (inv.amountPaid || 0));
-        acc.balanceDueTotal = round2(acc.balanceDueTotal + (inv.balanceDue || 0));
+        acc.grossTotal = round2(acc.grossTotal + gross);
+        acc.discountTotal = round2(acc.discountTotal + discount);
+        acc.taxableTotal = round2(acc.taxableTotal + taxable);
+        acc.gstTotal = round2(acc.gstTotal + Number(inv.totalTax || 0));
+        acc.roundOffTotal = round2(acc.roundOffTotal + Number(inv.roundOff || 0));
+        acc.grandTotal = round2(acc.grandTotal + Number(inv.grandTotal || 0));
+        acc.paidTotal = round2(acc.paidTotal + Number(inv.amountPaid || 0));
+        acc.cashTotal = round2(acc.cashTotal + Number(inv.cashPaid || 0));
+        acc.chequeTotal = round2(acc.chequeTotal + Number(inv.chequePaid || 0));
+        acc.onlineTotal = round2(acc.onlineTotal + Number(inv.onlinePaid || 0));
+        acc.balanceDueTotal = round2(acc.balanceDueTotal + Number(inv.balanceDue || 0));
         return acc;
       },
       {
         billCount: 0,
+        grossTotal: 0,
+        schemeTotal: 0,
+        discountTotal: 0,
         taxableTotal: 0,
         gstTotal: 0,
+        roundOffTotal: 0,
         grandTotal: 0,
         paidTotal: 0,
+        cashTotal: 0,
+        chequeTotal: 0,
+        onlineTotal: 0,
+        creditTotal: 0,
         balanceDueTotal: 0,
       }
     );
 
-    res.json({ date: startOfDay.toISOString().slice(0, 10), bills, summary });
+    res.json({
+      date: startOfDay.toISOString().slice(0, 10),
+      startDate: startOfDay.toISOString().slice(0, 10),
+      endDate: endOfDay.toISOString().slice(0, 10),
+      bills,
+      summary,
+    });
   } catch (err) {
     next(err);
   }
-});
+};
+
+router.get('/daily-sales-bills', handleDailySalesBills);
+router.get('/daily-sales', handleDailySalesBills);
 
 // GET /api/reports/sale-summary
 router.get('/sale-summary', async (req, res, next) => {

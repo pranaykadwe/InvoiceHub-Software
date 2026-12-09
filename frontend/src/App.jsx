@@ -97,6 +97,7 @@ export default function App() {
             <Route path="daily-reports/sale-summary" element={<SaleSummaryPage />} />
             <Route path="daily-reports/summary" element={<SaleSummaryPage />} />
             <Route path="daily-reports/settle-bills" element={<SettleBillsPage />} />
+            <Route path="daily-reports/settle" element={<SettleBillsPage />} />
 
             {/* Credit */}
             <Route path="credit" element={<CreditPage />} />
