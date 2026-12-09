@@ -272,9 +272,12 @@ router.post('/', async (req, res, next) => {
     // Atomically increment Product.stockQty for each item
     const ledgerPayloads = [];
     for (const item of calculatedItems) {
-      const updateOps = { $inc: { stockQty: item.totalUnits } };
+      const updateOps = {
+        $inc: { stockQty: item.totalUnits },
+        $set: { stockTracked: true },
+      };
       if (item.purchaseRate > 0) {
-        updateOps.$set = { purchaseRate: item.purchaseRate };
+        updateOps.$set.purchaseRate = item.purchaseRate;
       }
 
       const updated = await Product.findOneAndUpdate(

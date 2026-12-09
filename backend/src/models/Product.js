@@ -12,6 +12,7 @@ const productSchema = new mongoose.Schema(
     mrp: { type: Number, default: 0 },
     purchaseRate: { type: Number, default: 0 },
     stockQty: { type: Number, required: true, default: 0, min: 0 },
+    stockTracked: { type: Boolean, default: null },
     minStockLevel: { type: Number, default: 24 },
     unit: { type: String, default: 'PCS', trim: true },
     principalId: { type: mongoose.Schema.Types.ObjectId, ref: 'Principal', default: null },
