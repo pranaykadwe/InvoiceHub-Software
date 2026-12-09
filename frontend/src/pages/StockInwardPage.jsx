@@ -59,16 +59,44 @@ export default function StockInwardPage() {
   const casesInputRefs = useRef({});
   const pcsInputRefs = useRef({});
 
+  const requestWithRetry = useCallback(async (fn, retries = 8, delayMs = 1000) => {
+    for (let attempt = 0; attempt < retries; attempt += 1) {
+      try {
+        return await fn();
+      } catch (err) {
+        const status = err?.response?.status;
+        const isTransient = !err?.response || status >= 500;
+        if (!isTransient || attempt === retries - 1) {
+          throw err;
+        }
+        await new Promise((resolve) => setTimeout(resolve, delayMs));
+      }
+    }
+    return null;
+  }, []);
+
   const loadMasters = useCallback(async () => {
     setLoadingMasters(true);
+    setError('');
     try {
       const params = activeCompany?._id ? { _company: activeCompany._id } : undefined;
       const [prodRes, prinRes] = await Promise.all([
-        api.get('/products', { params }),
-        api.get('/principals', { params }),
+        requestWithRetry(() => api.get('/products', { params })),
+        requestWithRetry(() => api.get('/principals', { params })),
       ]);
-      const prodList = (prodRes.data?.products || []).filter((p) => p.isActive !== false);
-      const prinList = (prinRes.data?.principals || []).filter((p) => p.isActive !== false);
+
+      const prodData = prodRes?.data;
+      const prinData = prinRes?.data;
+
+      const rawProds = Array.isArray(prodData)
+        ? prodData
+        : prodData?.products || prodData?.items || [];
+      const rawPrins = Array.isArray(prinData)
+        ? prinData
+        : prinData?.principals || prinData?.items || prodData?.principals || [];
+
+      const prodList = rawProds.filter((p) => p.isActive !== false);
+      const prinList = rawPrins.filter((p) => p.isActive !== false);
 
       setProducts(prodList);
       setPrincipals(prinList);
@@ -82,6 +110,10 @@ export default function StockInwardPage() {
     } finally {
       setLoadingMasters(false);
     }
+  }, [activeCompany?._id, requestWithRetry]);
+
+  useEffect(() => {
+    setPrincipalId('');
   }, [activeCompany?._id]);
 
   useEffect(() => {
@@ -426,9 +458,18 @@ export default function StockInwardPage() {
       </div>
 
       {error && (
-        <div className="mb-4 flex items-center gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
-          <AlertTriangle className="h-4 w-4 shrink-0" />
-          <span>{error}</span>
+        <div className="mb-4 flex items-center justify-between gap-2 rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-sm text-red-700">
+          <div className="flex items-center gap-2">
+            <AlertTriangle className="h-4 w-4 shrink-0" />
+            <span>{error}</span>
+          </div>
+          <button
+            type="button"
+            onClick={loadMasters}
+            className="rounded-md bg-white px-2.5 py-1 text-xs font-medium text-red-700 ring-1 ring-red-200 hover:bg-red-50"
+          >
+            Retry
+          </button>
         </div>
       )}
 
