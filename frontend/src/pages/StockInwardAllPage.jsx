@@ -808,13 +808,10 @@ export default function StockInwardAllPage() {
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {(selectedEntry.items || []).map((item, idx) => {
-                    const billedPcs =
-                      item.billedUnits !== undefined
-                        ? item.billedUnits
-                        : Math.max(
-                            0,
-                            Number(item.totalUnits || 0) - Number(item.freePieces || 0)
-                          );
+                    const billedPcs = Math.max(
+                      0,
+                      Number(item.totalUnits || 0) - Number(item.freePieces || 0)
+                    );
                     return (
                       <tr key={idx}>
                         <td className="px-3 py-2.5">

@@ -63,11 +63,17 @@ router.get('/', async (req, res, next) => {
 // GET /api/stock-inward/summary
 router.get('/summary', async (req, res, next) => {
   try {
-    const { startDate, endDate, principalId } = req.query;
+    const { startDate, endDate, principalId, productId } = req.query;
     const query = { companyId: req.companyId };
+    const filterProductId =
+      productId && mongoose.Types.ObjectId.isValid(productId) ? String(productId) : '';
 
-    if (principalId) {
+    if (principalId && mongoose.Types.ObjectId.isValid(principalId)) {
       query.principalId = principalId;
+    }
+
+    if (filterProductId) {
+      query['items.productId'] = filterProductId;
     }
 
     if (startDate || endDate) {
@@ -99,6 +105,8 @@ router.get('/summary', async (req, res, next) => {
       entryCount: entries.length,
       totalCases: 0,
       totalLooseUnits: 0,
+      totalPaidPieces: 0,
+      totalFreePieces: 0,
       totalUnits: 0,
       subtotal: 0,
       totalTax: 0,
@@ -106,16 +114,85 @@ router.get('/summary', async (req, res, next) => {
     };
 
     for (const entry of entries) {
-      totals.totalCases += entry.totalCases || 0;
-      totals.totalLooseUnits += entry.totalLooseUnits || 0;
-      totals.totalUnits += entry.totalUnits || 0;
-      totals.subtotal = round2(totals.subtotal + (entry.subtotal || 0));
-      totals.totalTax = round2(totals.totalTax + (entry.totalTax || 0));
-      totals.totalPurchaseValue = round2(totals.totalPurchaseValue + (entry.totalAmount || 0));
-
+      const entryIdStr = entry._id.toString();
       const entryPrincipalName =
         entry.principalId?.name || entry.supplierName || 'Direct / Unassigned';
       const entryPrincipalKey = entry.principalId?._id?.toString() || entryPrincipalName;
+
+      if (!filterProductId) {
+        totals.totalCases += entry.totalCases || 0;
+        totals.totalLooseUnits += entry.totalLooseUnits || 0;
+      }
+
+      let entryMatchedPaid = 0;
+      let entryMatchedFree = 0;
+      let entryMatchedUnits = 0;
+      let entryMatchedSub = 0;
+      let entryMatchedTax = 0;
+      let entryMatchedTotal = 0;
+
+      for (const item of entry.items || []) {
+        const pid = item.productId.toString();
+        if (filterProductId && pid !== filterProductId) continue;
+
+        const prodMeta = productMetaMap.get(pid);
+        const itemPrincipalName =
+          entry.principalId?.name ||
+          prodMeta?.principalId?.name ||
+          (prodMeta?.principalId ? principalMetaMap.get(prodMeta.principalId.toString()) : null) ||
+          entry.supplierName ||
+          '—';
+
+        const freePcs = Math.max(0, Number(item.freePieces || 0));
+        const totalU = Math.max(0, Number(item.totalUnits || 0));
+        const paidPcs = Math.max(0, totalU - freePcs);
+        const itemSub = Number(item.taxableValue || 0);
+        const itemTax = Number(item.taxAmount || 0);
+        const itemTotal = Number(item.lineTotal || itemSub + itemTax);
+
+        entryMatchedPaid += paidPcs;
+        entryMatchedFree += freePcs;
+        entryMatchedUnits += totalU;
+        entryMatchedSub = round2(entryMatchedSub + itemSub);
+        entryMatchedTax = round2(entryMatchedTax + itemTax);
+        entryMatchedTotal = round2(entryMatchedTotal + itemTotal);
+
+        const existing = prodAgg.get(pid) || {
+          productId: pid,
+          productName: prodMeta?.name || item.productName,
+          sku: prodMeta?.sku || item.sku || '',
+          hsnCode: prodMeta?.hsnCode || item.hsnCode || '',
+          principalName: itemPrincipalName,
+          unitsPerCase: Math.max(1, Number(prodMeta?.unitsPerCase || item.unitsPerCase || 1)),
+          paidPieces: 0,
+          freePieces: 0,
+          totalCasesReceived: 0,
+          totalLooseUnits: 0,
+          totalUnitsAdded: 0,
+          subtotal: 0,
+          taxAmount: 0,
+          totalPurchaseValue: 0,
+          entryIds: new Set(),
+        };
+
+        existing.paidPieces += paidPcs;
+        existing.freePieces += freePcs;
+        existing.totalCasesReceived += item.cases || 0;
+        existing.totalLooseUnits += item.looseUnits || 0;
+        existing.totalUnitsAdded += totalU;
+        existing.subtotal = round2(existing.subtotal + itemSub);
+        existing.taxAmount = round2(existing.taxAmount + itemTax);
+        existing.totalPurchaseValue = round2(existing.totalPurchaseValue + itemTotal);
+        existing.entryIds.add(entryIdStr);
+        prodAgg.set(pid, existing);
+      }
+
+      totals.totalPaidPieces += entryMatchedPaid;
+      totals.totalFreePieces += entryMatchedFree;
+      totals.totalUnits += entryMatchedUnits;
+      totals.subtotal = round2(totals.subtotal + entryMatchedSub);
+      totals.totalTax = round2(totals.totalTax + entryMatchedTax);
+      totals.totalPurchaseValue = round2(totals.totalPurchaseValue + entryMatchedTotal);
 
       const pSummary = prinAgg.get(entryPrincipalKey) || {
         principalKey: entryPrincipalKey,
@@ -129,45 +206,27 @@ router.get('/summary', async (req, res, next) => {
       pSummary.entryCount += 1;
       pSummary.totalCases += entry.totalCases || 0;
       pSummary.totalLooseUnits += entry.totalLooseUnits || 0;
-      pSummary.totalUnits += entry.totalUnits || 0;
-      pSummary.totalPurchaseValue = round2(pSummary.totalPurchaseValue + (entry.totalAmount || 0));
+      pSummary.totalUnits += entryMatchedUnits;
+      pSummary.totalPurchaseValue = round2(pSummary.totalPurchaseValue + entryMatchedTotal);
       prinAgg.set(entryPrincipalKey, pSummary);
-
-      for (const item of entry.items || []) {
-        const pid = item.productId.toString();
-        const prodMeta = productMetaMap.get(pid);
-        const itemPrincipalName =
-          entry.principalId?.name ||
-          (prodMeta?.principalId?.name) ||
-          (prodMeta?.principalId ? principalMetaMap.get(prodMeta.principalId.toString()) : null) ||
-          entry.supplierName ||
-          '—';
-
-        const existing = prodAgg.get(pid) || {
-          productId: pid,
-          productName: item.productName,
-          sku: item.sku || prodMeta?.sku || '',
-          hsnCode: item.hsnCode || prodMeta?.hsnCode || '',
-          principalName: itemPrincipalName,
-          unitsPerCase: item.unitsPerCase || prodMeta?.unitsPerCase || 1,
-          totalCasesReceived: 0,
-          totalLooseUnits: 0,
-          totalUnitsAdded: 0,
-          totalPurchaseValue: 0,
-        };
-        existing.totalCasesReceived += item.cases || 0;
-        existing.totalLooseUnits += item.looseUnits || 0;
-        existing.totalUnitsAdded += item.totalUnits || 0;
-        existing.totalPurchaseValue = round2(existing.totalPurchaseValue + (item.lineTotal || 0));
-        prodAgg.set(pid, existing);
-      }
     }
+
+    const productSummary = Array.from(prodAgg.values())
+      .map(({ entryIds, ...rest }) => {
+        const upc = Math.max(1, Number(rest.unitsPerCase || 1));
+        const totalPcs = rest.totalUnitsAdded;
+        return {
+          ...rest,
+          entryCount: entryIds.size,
+          cases: Math.floor(totalPcs / upc),
+          loosePieces: totalPcs % upc,
+        };
+      })
+      .sort((a, b) => b.totalPurchaseValue - a.totalPurchaseValue);
 
     res.json({
       totals,
-      productSummary: Array.from(prodAgg.values()).sort(
-        (a, b) => b.totalPurchaseValue - a.totalPurchaseValue
-      ),
+      productSummary,
       principalSummary: Array.from(prinAgg.values()).sort(
         (a, b) => b.totalPurchaseValue - a.totalPurchaseValue
       ),
