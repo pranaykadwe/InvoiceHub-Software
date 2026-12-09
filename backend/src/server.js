@@ -21,6 +21,7 @@ import creditRoutes from './routes/credit.js';
 import notificationRoutes from './routes/notifications.js';
 import { seedDatabase } from './seedData.js';
 import User from './models/User.js';
+import Principal from './models/Principal.js';
 
 dotenv.config();
 
@@ -61,6 +62,10 @@ const ensureInitialized = async () => {
         console.log('No existing data detected. Seeding Demo Company & initial GST dataset...');
         await seedDatabase({ clearExisting: false });
       }
+      await Principal.updateMany(
+        { $or: [{ nextInvoiceNo: null }, { nextInvoiceNo: { $exists: false } }] },
+        { $set: { nextInvoiceNo: 1 } }
+      );
     })().catch((err) => {
       initPromise = null;
       throw err;

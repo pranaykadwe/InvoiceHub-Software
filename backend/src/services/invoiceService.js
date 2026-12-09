@@ -177,7 +177,28 @@ export const createInvoiceAtomic = async ({
 
     // Increment Principal nextInvoiceNo if principalId is attached
     if (principalId) {
-      await Principal.updateOne({ _id: principalId, companyId }, { $inc: { nextInvoiceNo: 1 } });
+      const principalDoc = await Principal.findOne({ _id: principalId, companyId }).select(
+        'nextInvoiceNo'
+      );
+      if (principalDoc) {
+        if (
+          principalDoc.nextInvoiceNo == null ||
+          typeof principalDoc.nextInvoiceNo !== 'number' ||
+          Number.isNaN(principalDoc.nextInvoiceNo)
+        ) {
+          const existingCount = await Invoice.countDocuments({
+            companyId,
+            principalId,
+            status: { $ne: 'CANCELLED' },
+          });
+          await Principal.updateOne(
+            { _id: principalId, companyId },
+            { $set: { nextInvoiceNo: Math.max(2, (existingCount || 0) + 1) } }
+          );
+        } else {
+          await Principal.updateOne({ _id: principalId, companyId }, { $inc: { nextInvoiceNo: 1 } });
+        }
+      }
     }
 
     // Mark SalesOrder converted if applicable

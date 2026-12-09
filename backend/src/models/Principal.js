@@ -10,7 +10,7 @@ const principalSchema = new mongoose.Schema(
     phone: { type: String, default: '' },
     email: { type: String, default: '' },
     address: { type: String, default: '' },
-    nextInvoiceNo: { type: Number, default: null, min: 1 },
+    nextInvoiceNo: { type: Number, default: 1, min: 1 },
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
