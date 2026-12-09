@@ -143,11 +143,13 @@ export default function App() {
             <Route path="stock-inward/received-summary" element={<StockReceivedSummaryPage />} />
             <Route path="stock-inward/summary" element={<StockReceivedSummaryPage />} />
 
-            {/* Analytics */}
+            {/* Analytics & Reports */}
             <Route path="analytics" element={<Navigate to="/analytics/overview" replace />} />
             <Route path="analytics/overview" element={<AnalyticsOverviewPage />} />
             <Route path="analytics/gst-summary" element={<GstSummaryPage />} />
             <Route path="analytics/gst" element={<GstSummaryPage />} />
+            <Route path="reports" element={<AnalyticsOverviewPage />} />
+            <Route path="reports/tax" element={<GstSummaryPage />} />
             <Route path="gst-summary" element={<Navigate to="/analytics/gst-summary" replace />} />
 
             {/* Company & Profile */}

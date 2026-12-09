@@ -252,6 +252,311 @@ router.get('/gst-summary', async (req, res, next) => {
   }
 });
 
+// GET /api/reports/overview
+router.get('/overview', async (req, res, next) => {
+  try {
+    const companyId = req.companyId;
+    const { startDate, endDate, groupBy = 'monthly' } = req.query;
+    const mode = String(groupBy || 'monthly').toLowerCase();
+
+    const dateFilter = {};
+    let startObj = null;
+    let endObj = null;
+    if (startDate) {
+      startObj = new Date(`${startDate}T00:00:00`);
+      if (!Number.isNaN(startObj.getTime())) {
+        dateFilter.$gte = startObj;
+      }
+    }
+    if (endDate) {
+      endObj = new Date(`${endDate}T23:59:59.999`);
+      if (!Number.isNaN(endObj.getTime())) {
+        dateFilter.$lte = endObj;
+      }
+    }
+
+    const periodQuery = { companyId };
+    if (dateFilter.$gte || dateFilter.$lte) {
+      periodQuery.invoiceDate = dateFilter;
+    }
+
+    // Optional previous period query for delta comparison
+    let prevPeriodQuery = null;
+    if (startObj && endObj && endObj >= startObj) {
+      const spanMs = endObj.getTime() - startObj.getTime() + 1;
+      const prevEnd = new Date(startObj.getTime() - 1);
+      const prevStart = new Date(prevEnd.getTime() - spanMs + 1);
+      prevPeriodQuery = {
+        companyId,
+        invoiceDate: { $gte: prevStart, $lte: prevEnd },
+      };
+    }
+
+    const [
+      periodInvoices,
+      prevInvoices,
+      totalCompanyShops,
+      totalProducts,
+      shops,
+      products,
+      principals,
+    ] = await Promise.all([
+      Invoice.find(periodQuery).sort({ invoiceDate: 1, createdAt: 1 }),
+      prevPeriodQuery
+        ? Invoice.find(prevPeriodQuery).select('grandTotal status shopId')
+        : Promise.resolve([]),
+      Shop.countDocuments({ companyId, isActive: { $ne: false } }),
+      Product.countDocuments({ companyId, isActive: { $ne: false } }),
+      Shop.find({ companyId }).select('name'),
+      Product.find({ companyId }).select('name principalId'),
+      Principal.find({ companyId }).select('name code'),
+    ]);
+
+    const shopNameMap = new Map(shops.map((s) => [s._id.toString(), s.name]));
+    const productMetaMap = new Map(products.map((p) => [p._id.toString(), p]));
+    const principalMetaMap = new Map(principals.map((pr) => [pr._id.toString(), pr]));
+
+    const nonCancelled = periodInvoices.filter((inv) => inv.status !== 'CANCELLED');
+    const prevNonCancelled = prevInvoices.filter((inv) => inv.status !== 'CANCELLED');
+
+    const totalInvoices = nonCancelled.length;
+    const salesValue = round2(nonCancelled.reduce((sum, inv) => sum + Number(inv.grandTotal || 0), 0));
+    const billedShopIds = new Set(
+      nonCancelled.map((inv) => inv.shopId?.toString()).filter(Boolean)
+    );
+    const activeShops = billedShopIds.size;
+
+    const prevSalesValue = round2(
+      prevNonCancelled.reduce((sum, inv) => sum + Number(inv.grandTotal || 0), 0)
+    );
+    const prevInvoicesCount = prevNonCancelled.length;
+
+    const formatPctSubtext = (curr, prev, fallback) => {
+      if (!prevPeriodQuery || prev === 0) return fallback;
+      const pct = round2(((curr - prev) / prev) * 100);
+      const sign = pct > 0 ? '+' : '';
+      return `${sign}${pct}% vs previous period`;
+    };
+
+    // Status distribution across ALL period invoices
+    const statusCounts = {
+      Paid: 0,
+      Pending: 0,
+      Overdue: 0,
+      Cancelled: 0,
+      Draft: 0,
+    };
+    const now = new Date();
+    for (const inv of periodInvoices) {
+      if (inv.status === 'PAID') statusCounts.Paid += 1;
+      else if (inv.status === 'CANCELLED') statusCounts.Cancelled += 1;
+      else if (inv.status === 'DRAFT') statusCounts.Draft += 1;
+      else if (inv.status === 'OVERDUE') statusCounts.Overdue += 1;
+      else if (inv.dueDate && new Date(inv.dueDate) < now && Number(inv.balanceDue || 0) > 0) {
+        statusCounts.Overdue += 1;
+      } else {
+        statusCounts.Pending += 1;
+      }
+    }
+
+    const allPeriodTotal = periodInvoices.length;
+    const STATUS_COLORS = {
+      Paid: '#16a34a',
+      Pending: '#f59e0b',
+      Overdue: '#dc2626',
+      Cancelled: '#94a3b8',
+      Draft: '#cbd5e1',
+    };
+    const statusDistribution = Object.keys(statusCounts).map((label) => {
+      const count = statusCounts[label];
+      const percentage =
+        allPeriodTotal > 0 ? Number(((count / allPeriodTotal) * 100).toFixed(1)) : 0;
+      return {
+        status: label,
+        count,
+        percentage,
+        color: STATUS_COLORS[label],
+      };
+    });
+
+    // Build chart buckets (Monthly, Weekly, Daily)
+    const monthNames = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+    const bucketsMap = new Map();
+
+    const formatDayLabel = (d) => `${String(d.getDate()).padStart(2, '0')} ${monthNames[d.getMonth()]}`;
+
+    const getBucketKeyAndLabel = (dateVal) => {
+      const d = new Date(dateVal);
+      if (mode === 'daily') {
+        const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+          d.getDate()
+        ).padStart(2, '0')}`;
+        return { key, label: formatDayLabel(d) };
+      }
+      if (mode === 'weekly') {
+        const day = d.getDay();
+        const diff = day === 0 ? 6 : day - 1;
+        const wkStart = new Date(d.getFullYear(), d.getMonth(), d.getDate() - diff);
+        const key = `${wkStart.getFullYear()}-${String(wkStart.getMonth() + 1).padStart(
+          2,
+          '0'
+        )}-${String(wkStart.getDate()).padStart(2, '0')}`;
+        return { key, label: formatDayLabel(wkStart) };
+      }
+      const key = `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+      const label = `${monthNames[d.getMonth()]} ${String(d.getFullYear()).slice(-2)}`;
+      return { key, label };
+    };
+
+    if (startObj && endObj && endObj >= startObj) {
+      if (mode === 'monthly') {
+        const cursor = new Date(startObj.getFullYear(), startObj.getMonth(), 1);
+        const limit = new Date(endObj.getFullYear(), endObj.getMonth(), 1);
+        while (cursor <= limit && bucketsMap.size < 36) {
+          const { key, label } = getBucketKeyAndLabel(cursor);
+          bucketsMap.set(key, { key, label, value: 0, count: 0 });
+          cursor.setMonth(cursor.getMonth() + 1);
+        }
+      } else if (mode === 'weekly') {
+        const day = startObj.getDay();
+        const diff = day === 0 ? 6 : day - 1;
+        const cursor = new Date(startObj.getFullYear(), startObj.getMonth(), startObj.getDate() - diff);
+        while (cursor <= endObj && bucketsMap.size < 60) {
+          const { key, label } = getBucketKeyAndLabel(cursor);
+          bucketsMap.set(key, { key, label, value: 0, count: 0 });
+          cursor.setDate(cursor.getDate() + 7);
+        }
+      } else {
+        const dayDiff = Math.ceil((endObj - startObj) / (1000 * 60 * 60 * 24));
+        if (dayDiff <= 90) {
+          const cursor = new Date(startObj.getFullYear(), startObj.getMonth(), startObj.getDate());
+          while (cursor <= endObj) {
+            const { key, label } = getBucketKeyAndLabel(cursor);
+            bucketsMap.set(key, { key, label, value: 0, count: 0 });
+            cursor.setDate(cursor.getDate() + 1);
+          }
+        }
+      }
+    }
+
+    const shopAgg = new Map();
+    const productAgg = new Map();
+    const principalAgg = new Map();
+
+    for (const inv of nonCancelled) {
+      const { key, label } = getBucketKeyAndLabel(inv.invoiceDate || inv.createdAt);
+      const b = bucketsMap.get(key) || { key, label, value: 0, count: 0 };
+      b.value = round2(b.value + Number(inv.grandTotal || 0));
+      b.count += 1;
+      bucketsMap.set(key, b);
+
+      // Top Shops
+      const sId = inv.shopId?.toString();
+      if (sId) {
+        const existingShop = shopAgg.get(sId) || {
+          shopId: sId,
+          shopName: inv.shopName || shopNameMap.get(sId) || 'Shop',
+          invoiceCount: 0,
+          amount: 0,
+        };
+        existingShop.invoiceCount += 1;
+        existingShop.amount = round2(existingShop.amount + Number(inv.grandTotal || 0));
+        shopAgg.set(sId, existingShop);
+      }
+
+      // Top Products & Principals
+      if (Array.isArray(inv.items) && inv.items.length > 0) {
+        for (const item of inv.items) {
+          const pid = item.productId?.toString();
+          const pMeta = pid ? productMetaMap.get(pid) : null;
+          if (pid) {
+            const existingProd = productAgg.get(pid) || {
+              productId: pid,
+              productName: item.productName || pMeta?.name || 'Product',
+              qty: 0,
+              value: 0,
+            };
+            existingProd.qty += Number(item.totalUnits || 0);
+            existingProd.value = round2(existingProd.value + Number(item.totalAmount || 0));
+            productAgg.set(pid, existingProd);
+          }
+
+          const prId =
+            (inv.principalId ? inv.principalId.toString() : null) ||
+            (pMeta?.principalId ? pMeta.principalId.toString() : null) ||
+            'direct';
+          const prMeta = prId !== 'direct' ? principalMetaMap.get(prId) : null;
+          const prName = prMeta?.name || req.company?.name || 'Direct';
+          const prCode = prMeta?.code || '';
+          const existingPr = principalAgg.get(prId) || {
+            principalId: prId,
+            name: prName,
+            code: prCode,
+            sales: 0,
+          };
+          existingPr.sales = round2(existingPr.sales + Number(item.totalAmount || 0));
+          principalAgg.set(prId, existingPr);
+        }
+      } else {
+        const prId = inv.principalId ? inv.principalId.toString() : 'direct';
+        const prMeta = prId !== 'direct' ? principalMetaMap.get(prId) : null;
+        const existingPr = principalAgg.get(prId) || {
+          principalId: prId,
+          name: prMeta?.name || req.company?.name || 'Direct',
+          code: prMeta?.code || '',
+          sales: 0,
+        };
+        existingPr.sales = round2(existingPr.sales + Number(inv.grandTotal || 0));
+        principalAgg.set(prId, existingPr);
+      }
+    }
+
+    const totalPrincipalSales = Array.from(principalAgg.values()).reduce(
+      (sum, p) => sum + p.sales,
+      0
+    );
+    const principalsBreakdown = Array.from(principalAgg.values())
+      .map((p) => ({
+        ...p,
+        share: totalPrincipalSales > 0 ? Number(((p.sales / totalPrincipalSales) * 100).toFixed(1)) : 0,
+      }))
+      .sort((a, b) => b.sales - a.sales);
+
+    res.json({
+      kpis: {
+        totalInvoices,
+        totalInvoicesSubtext: formatPctSubtext(
+          totalInvoices,
+          prevInvoicesCount,
+          `${allPeriodTotal} total in period`
+        ),
+        salesValue,
+        salesValueSubtext: formatPctSubtext(
+          salesValue,
+          prevSalesValue,
+          `Avg ₹ ${totalInvoices > 0 ? round2(salesValue / totalInvoices).toLocaleString('en-IN') : '0'} / bill`
+        ),
+        activeShops,
+        activeShopsSubtext: `of ${totalCompanyShops} total shops`,
+        totalProducts,
+        totalProductsSubtext: `${productAgg.size} sold in period`,
+      },
+      salesChart: Array.from(bucketsMap.values()).sort((a, b) => a.key.localeCompare(b.key)),
+      statusDistribution,
+      allPeriodInvoicesCount: allPeriodTotal,
+      topShops: Array.from(shopAgg.values())
+        .sort((a, b) => b.amount - a.amount)
+        .slice(0, 10),
+      topProducts: Array.from(productAgg.values())
+        .sort((a, b) => b.value - a.value)
+        .slice(0, 10),
+      principalsBreakdown,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/reports/analytics-overview
 router.get('/analytics-overview', async (req, res, next) => {
   try {
