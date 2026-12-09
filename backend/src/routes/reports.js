@@ -252,6 +252,131 @@ router.get('/gst-summary', async (req, res, next) => {
   }
 });
 
+// GET /api/reports/gst
+router.get('/gst', async (req, res, next) => {
+  try {
+    const companyId = req.companyId;
+    const { startDate, endDate } = req.query;
+
+    const query = {
+      companyId,
+      status: { $nin: ['CANCELLED', 'DRAFT'] },
+    };
+
+    if (startDate || endDate) {
+      query.invoiceDate = {};
+      if (startDate) {
+        const s = new Date(`${startDate}T00:00:00`);
+        if (!Number.isNaN(s.getTime())) query.invoiceDate.$gte = s;
+      }
+      if (endDate) {
+        const e = new Date(`${endDate}T23:59:59.999`);
+        if (!Number.isNaN(e.getTime())) query.invoiceDate.$lte = e;
+      }
+    }
+
+    const invoices = await Invoice.find(query).sort({ invoiceDate: -1 });
+
+    const summary = {
+      taxableValue: 0,
+      cgst: 0,
+      sgst: 0,
+      igst: 0,
+      totalTax: 0,
+    };
+
+    const rateMap = new Map();
+    const hsnMap = new Map();
+
+    for (const inv of invoices) {
+      const invTaxable = Number(inv.subtotal || 0);
+      const isIntra = inv.supplyType !== 'INTER_STATE';
+      let invCgst = Number(inv.cgstTotal || 0);
+      let invSgst = Number(inv.sgstTotal || 0);
+      let invIgst = Number(inv.igstTotal || 0);
+      const invTotalTax = Number(inv.totalTax || 0);
+
+      if (invTotalTax > 0 && invCgst === 0 && invSgst === 0 && invIgst === 0) {
+        if (isIntra) {
+          invCgst = round2(invTotalTax / 2);
+          invSgst = round2(invTotalTax - invCgst);
+        } else {
+          invIgst = round2(invTotalTax);
+        }
+      }
+
+      summary.taxableValue = round2(summary.taxableValue + invTaxable);
+      summary.cgst = round2(summary.cgst + invCgst);
+      summary.sgst = round2(summary.sgst + invSgst);
+      summary.igst = round2(summary.igst + invIgst);
+      summary.totalTax = round2(summary.totalTax + (invTotalTax || invCgst + invSgst + invIgst));
+
+      for (const item of inv.items || []) {
+        const rate = Number(item.gstRate || 0);
+        const itemTaxable = Number(item.taxableValue || 0);
+        let itemCgst = Number(item.cgstAmount || 0);
+        let itemSgst = Number(item.sgstAmount || 0);
+        let itemIgst = Number(item.igstAmount || 0);
+        let itemTax = round2(itemCgst + itemSgst + itemIgst);
+
+        if (itemTax === 0 && rate > 0 && itemTaxable > 0) {
+          itemTax = round2((itemTaxable * rate) / 100);
+          if (isIntra) {
+            itemCgst = round2(itemTax / 2);
+            itemSgst = round2(itemTax - itemCgst);
+          } else {
+            itemIgst = itemTax;
+          }
+        }
+
+        const rateEntry = rateMap.get(rate) || {
+          gstRate: rate,
+          taxableValue: 0,
+          cgst: 0,
+          sgst: 0,
+          igst: 0,
+          totalTax: 0,
+        };
+        rateEntry.taxableValue = round2(rateEntry.taxableValue + itemTaxable);
+        rateEntry.cgst = round2(rateEntry.cgst + itemCgst);
+        rateEntry.sgst = round2(rateEntry.sgst + itemSgst);
+        rateEntry.igst = round2(rateEntry.igst + itemIgst);
+        rateEntry.totalTax = round2(rateEntry.totalTax + itemTax);
+        rateMap.set(rate, rateEntry);
+
+        const hsnCode = String(item.hsnCode || '').trim();
+        const hsnKey = `${hsnCode}__${rate}`;
+        const hsnEntry = hsnMap.get(hsnKey) || {
+          hsnCode,
+          gstRate: rate,
+          quantity: 0,
+          taxableValue: 0,
+          tax: 0,
+        };
+        hsnEntry.quantity += Number(item.totalUnits || 0);
+        hsnEntry.taxableValue = round2(hsnEntry.taxableValue + itemTaxable);
+        hsnEntry.tax = round2(hsnEntry.tax + itemTax);
+        hsnMap.set(hsnKey, hsnEntry);
+      }
+    }
+
+    const byRate = Array.from(rateMap.values()).sort((a, b) => a.gstRate - b.gstRate);
+    const hsnSummary = Array.from(hsnMap.values()).sort((a, b) => {
+      const codeCmp = (a.hsnCode || 'zzz').localeCompare(b.hsnCode || 'zzz');
+      return codeCmp !== 0 ? codeCmp : a.gstRate - b.gstRate;
+    });
+
+    res.json({
+      issuedInvoicesCount: invoices.length,
+      summary,
+      byRate,
+      hsnSummary,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
 // GET /api/reports/overview
 router.get('/overview', async (req, res, next) => {
   try {
