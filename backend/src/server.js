@@ -97,6 +97,7 @@ app.use('/api/auth', authRoutes);
 app.use('/api/companies', companyRoutes);
 app.use('/api/dashboard', dashboardRoutes);
 app.use('/api/invoices', invoiceRoutes);
+app.use('/api/orders', salesOrderRoutes);
 app.use('/api/sales-orders', salesOrderRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/shops', shopRoutes);

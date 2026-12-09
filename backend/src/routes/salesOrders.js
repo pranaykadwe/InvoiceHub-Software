@@ -1,6 +1,7 @@
 import express from 'express';
 import SalesOrder from '../models/SalesOrder.js';
 import Product from '../models/Product.js';
+import Principal from '../models/Principal.js';
 import Shop from '../models/Shop.js';
 import { authenticate, requireCompanyScope } from '../middleware/auth.js';
 import { createInvoiceAtomic } from '../services/invoiceService.js';
@@ -10,32 +11,178 @@ const router = express.Router();
 
 router.use(authenticate, requireCompanyScope);
 
-// GET /api/sales-orders
+const formatCasePcs = (units, perCase = 1) => {
+  const safeUnits = Math.max(0, Number(units || 0));
+  const safePerCase = Math.max(1, Number(perCase || 1));
+  const cases = Math.floor(safeUnits / safePerCase);
+  const pcs = safeUnits % safePerCase;
+  return `${cases}-${pcs}`;
+};
+
+const resolveOrderPrincipal = async (order, companyId) => {
+  if (order.principalId) return order.principalId._id || order.principalId;
+  const productIds = (order.items || []).map((i) => i.productId).filter(Boolean);
+  if (!productIds.length) return null;
+  const prod = await Product.findOne({ _id: { $in: productIds }, companyId, principalId: { $ne: null } }).select(
+    'principalId'
+  );
+  return prod?.principalId || null;
+};
+
+const convertOrderToInvoice = async (order, companyId, body = {}) => {
+  if (!order) {
+    const err = new Error('Sales order not found');
+    err.statusCode = 404;
+    throw err;
+  }
+  if (order.status === 'CONVERTED' || order.status === 'APPROVED') {
+    const err = new Error('Sales order is already approved and converted to an invoice');
+    err.statusCode = 400;
+    throw err;
+  }
+  if (order.status === 'CANCELLED' || order.status === 'REJECTED') {
+    const err = new Error(`${order.status.toLowerCase()} sales orders cannot be approved`);
+    err.statusCode = 400;
+    throw err;
+  }
+
+  const principalId = await resolveOrderPrincipal(order, companyId);
+
+  return createInvoiceAtomic({
+    companyId,
+    shopId: order.shopId,
+    items: (order.items || []).map((item) => ({
+      productId: item.productId,
+      cases: item.cases,
+      looseUnits: item.looseUnits,
+      rate: item.rate,
+    })),
+    salesmanId: order.salesmanId?._id || order.salesmanId || null,
+    vehicleId: body.vehicleId || order.salesmanId?.assignedVehicleId || null,
+    beatId: order.beatId || null,
+    principalId,
+    salesOrderId: order._id,
+    notes: body.notes || `Converted from ${order.orderNumber}`,
+  });
+};
+
+// GET /api/orders & /api/sales-orders
 router.get('/', async (req, res, next) => {
   try {
-    const { status } = req.query;
+    const { status, salesmanId, beatId, startDate, endDate, search } = req.query;
     const query = { companyId: req.companyId };
     if (status && status !== 'ALL') {
-      query.status = status;
+      if (status === 'APPROVED') {
+        query.status = { $in: ['CONVERTED', 'APPROVED'] };
+      } else {
+        query.status = status;
+      }
+    }
+    if (salesmanId) query.salesmanId = salesmanId;
+    if (beatId) query.beatId = beatId;
+    if (startDate || endDate) {
+      query.orderDate = {};
+      if (startDate) query.orderDate.$gte = new Date(startDate);
+      if (endDate) {
+        const end = new Date(endDate);
+        end.setHours(23, 59, 59, 999);
+        query.orderDate.$lte = end;
+      }
     }
 
-    const orders = await SalesOrder.find(query)
-      .populate('shopId', 'name gstin stateCode stateName phone beatId')
-      .populate('salesmanId', 'name employeeCode code phone assignedVehicleId')
-      .populate('beatId', 'name areaCode deliveryDay')
-      .populate('convertedInvoiceId', 'invoiceNumber grandTotal status')
-      .sort({ orderDate: -1, createdAt: -1 });
+    const [orders, products, principals] = await Promise.all([
+      SalesOrder.find(query)
+        .populate('shopId', 'name partyCode gstin stateCode stateName phone beatId')
+        .populate('salesmanId', 'name employeeCode code phone assignedVehicleId')
+        .populate('beatId', 'name areaCode deliveryDay')
+        .populate('principalId', 'name code')
+        .populate('convertedInvoiceId', 'invoiceNumber grandTotal status')
+        .sort({ orderDate: -1, createdAt: -1 }),
+      Product.find({ companyId: req.companyId }).select('name stockQty unitsPerCase principalId'),
+      Principal.find({ companyId: req.companyId }).select('name'),
+    ]);
 
-    res.json({ orders });
+    const productMap = new Map(products.map((p) => [p._id.toString(), p]));
+    const principalNameMap = new Map(principals.map((p) => [p._id.toString(), p.name]));
+
+    let enriched = orders.map((ord) => {
+      const obj = ord.toObject();
+      const principalSet = new Set();
+      if (obj.principalId?.name) {
+        principalSet.add(obj.principalId.name);
+      }
+
+      let totalPieces = 0;
+      let computedPreTax = 0;
+      const stockWarnings = [];
+
+      const itemsWithStock = (obj.items || []).map((item) => {
+        const prod = item.productId ? productMap.get(item.productId.toString()) : null;
+        if (prod?.principalId) {
+          const prName = principalNameMap.get(prod.principalId.toString());
+          if (prName) principalSet.add(prName);
+        }
+
+        const totalUnits = Number(item.totalUnits || 0);
+        const perCase = prod?.unitsPerCase || item.unitsPerCase || 1;
+        totalPieces += totalUnits;
+        computedPreTax += totalUnits * Number(item.rate || 0);
+
+        const availableStock = prod ? Number(prod.stockQty || 0) : 0;
+        if (obj.status === 'PENDING' && availableStock < totalUnits) {
+          const leftLabel = formatCasePcs(availableStock, perCase);
+          const neededLabel = formatCasePcs(totalUnits, perCase);
+          stockWarnings.push({
+            productId: item.productId,
+            productName: item.productName,
+            stockQty: availableStock,
+            neededUnits: totalUnits,
+            leftLabel,
+            neededLabel,
+            message: `Not enough stock of ${item.productName}: ${leftLabel} left, ${neededLabel} needed`,
+          });
+        }
+
+        return {
+          ...item,
+          availableStock,
+        };
+      });
+
+      const principalNames = Array.from(principalSet).join(', ') || '—';
+      const approxValue = Number(obj.subtotal || 0) > 0 ? round2(obj.subtotal) : round2(computedPreTax);
+
+      return {
+        ...obj,
+        items: itemsWithStock,
+        principalNames,
+        totalPieces,
+        approxValue,
+        stockWarnings,
+        hasStockShortage: stockWarnings.length > 0,
+      };
+    });
+
+    if (search && search.trim()) {
+      const q = search.trim().toLowerCase();
+      enriched = enriched.filter(
+        (o) =>
+          o.orderNumber?.toLowerCase().includes(q) ||
+          o.shopId?.name?.toLowerCase().includes(q) ||
+          o.shopId?.partyCode?.toLowerCase().includes(q)
+      );
+    }
+
+    res.json({ orders: enriched });
   } catch (err) {
     next(err);
   }
 });
 
-// POST /api/sales-orders
+// POST /api/orders & /api/sales-orders
 router.post('/', async (req, res, next) => {
   try {
-    const { shopId, salesmanId, beatId, orderDate, items: rawItems, notes } = req.body;
+    const { shopId, salesmanId, beatId, principalId, orderDate, items: rawItems, notes } = req.body;
     if (!shopId || !rawItems?.length) {
       return res.status(400).json({ message: 'Shop and at least one item are required' });
     }
@@ -95,6 +242,7 @@ router.post('/', async (req, res, next) => {
       shopId: shop._id,
       salesmanId: salesmanId || null,
       beatId: beatId || shop.beatId || null,
+      principalId: principalId || null,
       items,
       subtotal,
       taxAmount,
@@ -104,9 +252,10 @@ router.post('/', async (req, res, next) => {
     });
 
     const populated = await SalesOrder.findById(order._id)
-      .populate('shopId', 'name gstin stateCode stateName phone')
+      .populate('shopId', 'name partyCode gstin stateCode stateName phone')
       .populate('salesmanId', 'name employeeCode')
-      .populate('beatId', 'name areaCode');
+      .populate('beatId', 'name areaCode')
+      .populate('principalId', 'name code');
 
     res.status(201).json({ order: populated });
   } catch (err) {
@@ -114,40 +263,74 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-// POST /api/sales-orders/:id/convert
-router.post('/:id/convert', async (req, res, next) => {
+// POST /api/orders/approve-all (Approve all waiting orders or a specific orderIds subset)
+router.post('/approve-all', async (req, res, next) => {
+  try {
+    const { orderIds } = req.body || {};
+    const query = { companyId: req.companyId, status: 'PENDING' };
+    if (Array.isArray(orderIds) && orderIds.length > 0) {
+      query._id = { $in: orderIds };
+    }
+
+    const waitingOrders = await SalesOrder.find(query)
+      .populate('salesmanId', 'assignedVehicleId')
+      .sort({ orderDate: 1, createdAt: 1 });
+
+    if (waitingOrders.length === 0) {
+      return res.json({
+        approvedCount: 0,
+        approvedOrders: [],
+        skipped: [],
+        message: 'No waiting sales orders to approve.',
+      });
+    }
+
+    const approvedOrders = [];
+    const skipped = [];
+
+    for (const order of waitingOrders) {
+      try {
+        const invoice = await convertOrderToInvoice(order, req.companyId, req.body);
+        approvedOrders.push({
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          invoiceId: invoice._id,
+          invoiceNumber: invoice.invoiceNumber,
+          grandTotal: invoice.grandTotal,
+        });
+      } catch (err) {
+        skipped.push({
+          orderId: order._id,
+          orderNumber: order.orderNumber,
+          reason: err.message || 'Insufficient stock',
+        });
+      }
+    }
+
+    res.json({
+      approvedCount: approvedOrders.length,
+      approvedOrders,
+      skipped,
+      message:
+        approvedOrders.length > 0
+          ? `Approved ${approvedOrders.length} order${approvedOrders.length === 1 ? '' : 's'} into invoices${
+              skipped.length ? `; ${skipped.length} skipped due to stock shortage` : ''
+            }.`
+          : `No orders could be approved (${skipped[0]?.reason || 'insufficient stock'}).`,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/orders/:id/approve & /api/sales-orders/:id/convert
+const handleApproveSingle = async (req, res, next) => {
   try {
     const order = await SalesOrder.findOne({ _id: req.params.id, companyId: req.companyId }).populate(
       'salesmanId',
       'assignedVehicleId'
     );
-
-    if (!order) {
-      return res.status(404).json({ message: 'Sales order not found' });
-    }
-    if (order.status === 'CONVERTED') {
-      return res.status(400).json({ message: 'Sales order is already converted to an invoice' });
-    }
-    if (order.status === 'CANCELLED') {
-      return res.status(400).json({ message: 'Cancelled sales orders cannot be converted' });
-    }
-
-    const invoice = await createInvoiceAtomic({
-      companyId: req.companyId,
-      shopId: order.shopId,
-      items: order.items.map((item) => ({
-        productId: item.productId,
-        cases: item.cases,
-        looseUnits: item.looseUnits,
-        rate: item.rate,
-      })),
-      salesmanId: order.salesmanId?._id || order.salesmanId || null,
-      vehicleId: req.body.vehicleId || order.salesmanId?.assignedVehicleId || null,
-      beatId: order.beatId || null,
-      salesOrderId: order._id,
-      notes: req.body.notes || `Converted from ${order.orderNumber}`,
-    });
-
+    const invoice = await convertOrderToInvoice(order, req.companyId, req.body);
     res.status(201).json({ invoice, orderId: order._id });
   } catch (err) {
     if (err.statusCode) {
@@ -155,17 +338,32 @@ router.post('/:id/convert', async (req, res, next) => {
     }
     next(err);
   }
-});
+};
 
-// PATCH /api/sales-orders/:id/status
+router.post('/:id/approve', handleApproveSingle);
+router.post('/:id/convert', handleApproveSingle);
+
+// PATCH /api/orders/:id/status
 router.patch('/:id/status', async (req, res, next) => {
   try {
-    const { status } = req.body;
+    const { status, notes } = req.body;
+    const allowed = ['PENDING', 'CONVERTED', 'APPROVED', 'REJECTED', 'CANCELLED'];
+    if (!allowed.includes(status)) {
+      return res.status(400).json({ message: `Invalid status: ${status}` });
+    }
+    const update = { status };
+    if (notes !== undefined) update.notes = notes;
+
     const order = await SalesOrder.findOneAndUpdate(
       { _id: req.params.id, companyId: req.companyId },
-      { $set: { status } },
+      { $set: update },
       { new: true }
-    );
+    )
+      .populate('shopId', 'name partyCode gstin stateCode stateName phone')
+      .populate('salesmanId', 'name employeeCode')
+      .populate('beatId', 'name areaCode')
+      .populate('convertedInvoiceId', 'invoiceNumber grandTotal status');
+
     if (!order) {
       return res.status(404).json({ message: 'Sales order not found' });
     }

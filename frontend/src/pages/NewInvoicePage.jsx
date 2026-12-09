@@ -286,15 +286,15 @@ export default function NewInvoicePage() {
       prev.map((r, i) =>
         i === idx
           ? {
-              ...r,
-              productId: prod._id,
-              productQuery: `${prod.sku} — ${prod.name}`,
-              mrp: prod.mrp ?? '',
-              rate: prod.rate ?? '',
-              gstRate: prod.gstRate ?? 0,
-              cases: r.cases === '' ? 0 : r.cases,
-              looseUnits: r.looseUnits === '' ? 1 : r.looseUnits,
-            }
+            ...r,
+            productId: prod._id,
+            productQuery: `${prod.sku} — ${prod.name}`,
+            mrp: prod.mrp ?? '',
+            rate: prod.rate ?? '',
+            gstRate: prod.gstRate ?? 0,
+            cases: r.cases === '' ? 0 : r.cases,
+            looseUnits: r.looseUnits === '' ? 1 : r.looseUnits,
+          }
           : r
       )
     );
@@ -557,9 +557,8 @@ export default function NewInvoicePage() {
                       key={s._id}
                       type="button"
                       onClick={() => selectShop(s)}
-                      className={`w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 text-xs ${
-                        s._id === shopId ? 'bg-[#8B1D24]/5 font-semibold' : ''
-                      }`}
+                      className={`w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 text-xs ${s._id === shopId ? 'bg-[#8B1D24]/5 font-semibold' : ''
+                        }`}
                     >
                       <div className="min-w-0">
                         <p className="text-slate-900 truncate">{s.name}</p>
