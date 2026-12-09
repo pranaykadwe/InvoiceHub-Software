@@ -15,6 +15,8 @@ import ShopsPage from './pages/ShopsPage';
 import AddShopPage from './pages/AddShopPage';
 import ShopLedgerPage from './pages/ShopLedgerPage';
 import MastersPage from './pages/MastersPage';
+import ProductsPage from './pages/ProductsPage';
+import AddProductPage from './pages/AddProductPage';
 import LogisticsMastersPage from './pages/LogisticsMastersPage';
 import StockPage from './pages/StockPage';
 import StockInwardPage from './pages/StockInwardPage';
@@ -113,10 +115,12 @@ export default function App() {
             <Route path="clients/:id/edit" element={<AddShopPage />} />
             <Route path="shops/ledger" element={<ShopLedgerPage />} />
 
-            {/* Masters */}
+            {/* Masters & Products */}
             <Route path="masters" element={<MastersPage />} />
-            <Route path="products" element={<MastersPage initialTab="products" />} />
-            <Route path="products/new" element={<MastersPage initialTab="products" />} />
+            <Route path="products" element={<ProductsPage />} />
+            <Route path="masters/products" element={<ProductsPage />} />
+            <Route path="products/new" element={<AddProductPage />} />
+            <Route path="products/:id/edit" element={<AddProductPage />} />
             <Route path="principals" element={<MastersPage initialTab="principals" />} />
             <Route path="masters/logistics" element={<LogisticsMastersPage />} />
             <Route path="masters/salesmen-beats-vehicles" element={<LogisticsMastersPage />} />
