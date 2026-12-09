@@ -42,18 +42,31 @@ export default function PrincipalsPage() {
 
   const loadPrincipals = useCallback(async () => {
     setLoading(true);
-    try {
-      const { data } = await api.get('/principals');
-      setPrincipals(data.principals || []);
-    } catch (err) {
-      console.error(err);
-      setBanner({
-        type: 'error',
-        text: err.response?.data?.message || 'Failed to load principals.',
-      });
-    } finally {
-      setLoading(false);
+    const params = activeCompany?._id ? { _company: activeCompany._id } : undefined;
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        const { data } = await api.get('/principals', { params });
+        const list = Array.isArray(data) ? data : data?.principals || data?.items || [];
+        setPrincipals(list);
+        setBanner((prev) => (prev?.type === 'error' ? null : prev));
+        setLoading(false);
+        return;
+      } catch (err) {
+        const status = err.response?.status;
+        const isTransient = !status || status >= 500;
+        if (isTransient && attempt < 4) {
+          await new Promise((r) => setTimeout(r, 900));
+          continue;
+        }
+        console.error(err);
+        setBanner({
+          type: 'error',
+          text: err.response?.data?.message || 'Failed to load principals.',
+        });
+      }
     }
+    setLoading(false);
   }, [activeCompany?._id]);
 
   useEffect(() => {

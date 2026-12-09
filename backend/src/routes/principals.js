@@ -12,7 +12,7 @@ export const enrichPrincipals = async (principals, companyId) => {
   const [products, invoices] = await Promise.all([
     Product.find({ companyId }).select('principalId'),
     Invoice.find({ companyId, status: { $nin: ['CANCELLED', 'DRAFT'] } }).select(
-      'principalId items.productId'
+      'principalId items.productId invoiceNumber'
     ),
   ]);
 
@@ -43,7 +43,10 @@ export const enrichPrincipals = async (principals, companyId) => {
     const idStr = obj._id.toString();
     const productsCount = productCountMap.get(idStr) || 0;
     const invoicesCount = invoiceCountMap.get(idStr) || 0;
-    const storedNext = obj.nextInvoiceNo !== undefined && obj.nextInvoiceNo !== null ? Number(obj.nextInvoiceNo) : null;
+    const storedNext =
+      obj.nextInvoiceNo !== undefined && obj.nextInvoiceNo !== null
+        ? Number(obj.nextInvoiceNo)
+        : null;
     const nextInvoiceNo = storedNext !== null && storedNext >= 1 ? storedNext : invoicesCount + 1;
 
     return {
@@ -55,10 +58,22 @@ export const enrichPrincipals = async (principals, companyId) => {
   });
 };
 
-// GET /api/principals
+// GET /api/principals (supports ?_company= via requireCompanyScope)
 router.get('/', async (req, res, next) => {
   try {
-    const raw = await Principal.find({ companyId: req.companyId }).sort({ code: 1, name: 1 });
+    let raw = await Principal.find({ companyId: req.companyId }).sort({ code: 1, name: 1 });
+
+    // Automatically seed default principal for newly registered companies with 0 principals
+    if (raw.length === 0 && req.company) {
+      const seeded = await Principal.create({
+        companyId: req.companyId,
+        code: '001',
+        name: req.company.name,
+        isActive: true,
+      });
+      raw = [seeded];
+    }
+
     const principals = await enrichPrincipals(raw, req.companyId);
     res.json({ principals });
   } catch (err) {
@@ -73,7 +88,8 @@ router.post('/', async (req, res, next) => {
       code = '',
       name,
       nextInvoiceNo = 1,
-      isActive = true,
+      isActive,
+      status,
       gstin = '',
       contactPerson = '',
       phone = '',
@@ -85,12 +101,19 @@ router.post('/', async (req, res, next) => {
       return res.status(400).json({ message: 'Principal name is required' });
     }
 
+    const resolvedActive =
+      isActive !== undefined
+        ? Boolean(isActive)
+        : status !== undefined
+        ? String(status).toUpperCase() !== 'INACTIVE'
+        : true;
+
     const created = await Principal.create({
       companyId: req.companyId,
       code: String(code || '').trim().toUpperCase(),
       name: String(name).trim(),
       nextInvoiceNo: Math.max(1, Number(nextInvoiceNo || 1)),
-      isActive: Boolean(isActive),
+      isActive: resolvedActive,
       gstin: String(gstin || '').trim().toUpperCase(),
       contactPerson,
       phone,
@@ -115,7 +138,11 @@ router.put('/:id', async (req, res, next) => {
     if (raw.nextInvoiceNo !== undefined) {
       update.nextInvoiceNo = Math.max(1, Number(raw.nextInvoiceNo || 1));
     }
-    if (raw.isActive !== undefined) update.isActive = Boolean(raw.isActive);
+    if (raw.isActive !== undefined) {
+      update.isActive = Boolean(raw.isActive);
+    } else if (raw.status !== undefined) {
+      update.isActive = String(raw.status).toUpperCase() !== 'INACTIVE';
+    }
     if (raw.gstin !== undefined) update.gstin = String(raw.gstin || '').trim().toUpperCase();
     if (raw.contactPerson !== undefined) update.contactPerson = raw.contactPerson;
     if (raw.phone !== undefined) update.phone = raw.phone;
@@ -141,13 +168,22 @@ router.put('/:id', async (req, res, next) => {
 // DELETE /api/principals/:id
 router.delete('/:id', async (req, res, next) => {
   try {
-    const deleted = await Principal.findOneAndDelete({
-      _id: req.params.id,
-      companyId: req.companyId,
-    });
-    if (!deleted) {
+    const existing = await Principal.findOne({ _id: req.params.id, companyId: req.companyId });
+    if (!existing) {
       return res.status(404).json({ message: 'Principal not found' });
     }
+
+    const [linkedProducts, linkedInvoices] = await Promise.all([
+      Product.countDocuments({ companyId: req.companyId, principalId: existing._id }),
+      Invoice.countDocuments({ companyId: req.companyId, principalId: existing._id }),
+    ]);
+    if (linkedProducts > 0 || linkedInvoices > 0) {
+      return res.status(400).json({
+        message: 'Cannot delete a principal linked to products or invoices. Mark it Inactive instead.',
+      });
+    }
+
+    await Principal.deleteOne({ _id: existing._id, companyId: req.companyId });
     res.json({ message: 'Principal deleted successfully' });
   } catch (err) {
     next(err);
