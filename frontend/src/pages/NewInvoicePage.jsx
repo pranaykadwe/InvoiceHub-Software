@@ -1,4 +1,5 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
+import { createPortal } from 'react-dom';
 import { Link, useNavigate } from 'react-router-dom';
 import {
   ChevronRight,
@@ -66,6 +67,8 @@ export default function NewInvoicePage() {
   // Line Items
   const [items, setItems] = useState([createEmptyRow()]);
   const [activeProductRow, setActiveProductRow] = useState(null);
+  const [highlightedProductIdx, setHighlightedProductIdx] = useState(0);
+  const [productDropdownRect, setProductDropdownRect] = useState(null);
 
   // Invoice-level discount
   const [invoiceDiscountType, setInvoiceDiscountType] = useState('NONE');
@@ -85,17 +88,34 @@ export default function NewInvoicePage() {
   const loadMasters = useCallback(async () => {
     setLoading(true);
     try {
+      const params = activeCompany?._id ? { _company: activeCompany._id } : undefined;
       const [shopRes, prodRes, prinRes, smRes, beatRes, vehRes] = await Promise.all([
-        api.get('/shops'),
-        api.get('/masters/products'),
-        api.get('/masters/principals'),
-        api.get('/masters/salesmen'),
-        api.get('/masters/beats'),
-        api.get('/masters/vehicles'),
+        api.get('/shops', { params }),
+        api.get('/products', { params }),
+        api.get('/principals', { params }),
+        api.get('/masters/salesmen', { params }),
+        api.get('/masters/beats', { params }),
+        api.get('/masters/vehicles', { params }),
       ]);
+      const prodData = prodRes.data;
+      const prinData = prinRes.data;
+      const rawProducts = Array.isArray(prodData)
+        ? prodData
+        : prodData?.products || prodData?.items || [];
+      const rawPrincipals = Array.isArray(prinData)
+        ? prinData
+        : prinData?.principals || prinData?.items || prodData?.principals || [];
+
+      const activeProds = rawProducts.filter((p) => p.isActive !== false);
+      const activePrins = rawPrincipals.filter((p) => p.isActive !== false);
+
       setShops(shopRes.data.shops || []);
-      setProducts(prodRes.data.items || []);
-      setPrincipals(prinRes.data.items || []);
+      setProducts(activeProds);
+      setPrincipals(activePrins);
+      setPrincipalId((prev) => {
+        if (prev && activePrins.some((p) => p._id === prev)) return prev;
+        return activePrins[0]?._id || '';
+      });
       setSalesmen(smRes.data.items || []);
       setBeats(beatRes.data.items || []);
       setVehicles(vehRes.data.items || []);
@@ -110,15 +130,49 @@ export default function NewInvoicePage() {
     loadMasters();
   }, [loadMasters]);
 
+  const updateProductDropdownRect = useCallback((idx) => {
+    const el = productRefs.current[idx];
+    if (!el) {
+      setProductDropdownRect(null);
+      return;
+    }
+    const r = el.getBoundingClientRect();
+    setProductDropdownRect({
+      top: r.bottom + 4,
+      left: r.left,
+      width: Math.max(r.width, 320),
+    });
+  }, []);
+
+  useEffect(() => {
+    if (activeProductRow === null) return;
+    updateProductDropdownRect(activeProductRow);
+    const onScrollOrResize = () => updateProductDropdownRect(activeProductRow);
+    window.addEventListener('scroll', onScrollOrResize, true);
+    window.addEventListener('resize', onScrollOrResize);
+    return () => {
+      window.removeEventListener('scroll', onScrollOrResize, true);
+      window.removeEventListener('resize', onScrollOrResize);
+    };
+  }, [activeProductRow, updateProductDropdownRect]);
+
   useEffect(() => {
     const handleOutside = (e) => {
       if (shopBoxRef.current && !shopBoxRef.current.contains(e.target)) {
         setShopDropdownOpen(false);
       }
+      if (activeProductRow !== null) {
+        const inputEl = productRefs.current[activeProductRow];
+        const insideInput = inputEl && inputEl.contains(e.target);
+        const insideDropdown = e.target.closest?.('[data-invoice-product-dropdown]');
+        if (!insideInput && !insideDropdown) {
+          setActiveProductRow(null);
+        }
+      }
     };
     document.addEventListener('mousedown', handleOutside);
     return () => document.removeEventListener('mousedown', handleOutside);
-  }, []);
+  }, [activeProductRow]);
 
   const productMap = useMemo(() => new Map(products.map((p) => [p._id, p])), [products]);
   const selectedShop = useMemo(() => shops.find((s) => s._id === shopId) || null, [shops, shopId]);
@@ -148,26 +202,32 @@ export default function NewInvoicePage() {
     let totalPcs = 0;
 
     const preLines = items.map((row) => {
-      const prod = productMap.get(row.productId);
-      if (!prod) {
-        return { ...row, prod: null, billedUnits: 0, lineGross: 0, lineDisc: 0, afterDisc: 0, gst: 0 };
-      }
-      const upc = Number(prod.unitsPerCase || 1);
-      const cases = Math.max(0, Number(row.cases || 0));
-      const loose = Math.max(0, Number(row.looseUnits || 0));
-      const billedUnits = cases * upc + loose;
-      const rate = row.rate !== '' ? Math.max(0, Number(row.rate)) : Number(prod.rate || 0);
+      const prod = row.productId ? productMap.get(row.productId) : null;
+      const upc = Math.max(1, Number(prod?.unitsPerCase || row.unitsPerCase || 1));
+      const casesVal = Math.max(0, Number(row.cases || 0));
+      const pcsVal =
+        row.looseUnits !== '' && row.looseUnits !== undefined
+          ? Math.max(0, Number(row.looseUnits || 0))
+          : round2(casesVal * upc);
+      const billedUnits = pcsVal;
+      const rate =
+        row.rate !== '' && row.rate !== undefined
+          ? Math.max(0, Number(row.rate))
+          : Number(prod?.rate || 0);
       const lineGross = round2(billedUnits * rate);
       const lineDisc = Math.min(lineGross, Math.max(0, round2(Number(row.discountAmount || 0))));
       const afterDisc = round2(lineGross - lineDisc);
-      const gst = row.gstRate !== '' ? Number(row.gstRate) : Number(prod.gstRate || 0);
+      const gst =
+        row.gstRate !== '' && row.gstRate !== undefined
+          ? Math.max(0, Number(row.gstRate))
+          : Number(prod?.gstRate || 0);
 
       grossAmount = round2(grossAmount + lineGross);
       totalLineDiscount = round2(totalLineDiscount + lineDisc);
-      totalCases += cases;
-      totalPcs += loose;
+      totalCases += Math.floor(billedUnits / upc);
+      totalPcs += round2(billedUnits % upc);
 
-      return { ...row, prod, billedUnits, lineGross, lineDisc, afterDisc, gst };
+      return { ...row, prod, upc, billedUnits, lineGross, lineDisc, afterDisc, gst };
     });
 
     const baseForInvDisc = round2(grossAmount - totalLineDiscount);
@@ -186,7 +246,9 @@ export default function NewInvoicePage() {
     let igstTotal = 0;
 
     const rows = preLines.map((pl) => {
-      if (!pl.prod) return { ...pl, taxableValue: 0, lineNet: 0 };
+      if (pl.billedUnits <= 0 && pl.afterDisc <= 0) {
+        return { ...pl, taxableValue: 0, lineNet: 0 };
+      }
       const share =
         baseForInvDisc > 0 && invDiscAmt > 0
           ? round2((pl.afterDisc / baseForInvDisc) * invDiscAmt)
@@ -251,12 +313,16 @@ export default function NewInvoicePage() {
       setItems(
         lastInv.items.map((it) => {
           const prod = productMap.get(it.productId?.toString() || it.productId);
+          const upc = Math.max(1, Number(prod?.unitsPerCase || it.unitsPerCase || 1));
+          const totalBilledPcs =
+            Number(it.cases || 0) * upc + Number(it.looseUnits || 0);
           return {
             productId: it.productId,
-            productQuery: prod ? `${prod.sku} — ${prod.name}` : it.productName,
+            productQuery: prod ? `${prod.sku ? `${prod.sku} — ` : ''}${prod.name}` : it.productName,
+            unitsPerCase: upc,
             mrp: it.mrp ?? prod?.mrp ?? '',
-            cases: it.cases || '',
-            looseUnits: it.looseUnits || '',
+            cases: it.cases !== undefined && it.cases !== '' ? String(it.cases) : String(Math.floor(totalBilledPcs / upc)),
+            looseUnits: totalBilledPcs > 0 ? String(totalBilledPcs) : '',
             freeUnits: it.freeUnits || '',
             rate: it.rate ?? prod?.rate ?? '',
             discountAmount: it.discountAmount || '',
@@ -270,39 +336,63 @@ export default function NewInvoicePage() {
     }
   };
 
-  const getProductMatches = (query) => {
-    const q = (query || '').trim().toLowerCase();
-    const list = principalId
-      ? products.filter((p) => (p.principalId?._id || p.principalId) === principalId)
-      : products;
-    if (!q) return list.slice(0, 8);
-    return list
-      .filter((p) => p.sku?.toLowerCase().includes(q) || p.name?.toLowerCase().includes(q))
-      .slice(0, 8);
-  };
+  const getProductMatches = useCallback(
+    (query) => {
+      const q = (query || '').trim().toLowerCase();
+      const scoped = principalId
+        ? products.filter((p) => (p.principalId?._id || p.principalId) === principalId)
+        : products;
+      const list = scoped.length > 0 ? scoped : products;
+      if (!q) return list.slice(0, 15);
+      return list
+        .filter(
+          (p) =>
+            p.sku?.toLowerCase().includes(q) ||
+            p.name?.toLowerCase().includes(q) ||
+            p.hsnCode?.toLowerCase().includes(q)
+        )
+        .slice(0, 15);
+    },
+    [products, principalId]
+  );
 
   const selectProductForRow = (idx, prod) => {
+    if (!prod) return;
+    const upc = Math.max(1, Number(prod.unitsPerCase || 1));
     setItems((prev) =>
-      prev.map((r, i) =>
-        i === idx
-          ? {
-            ...r,
-            productId: prod._id,
-            productQuery: `${prod.sku} — ${prod.name}`,
-            mrp: prod.mrp ?? '',
-            rate: prod.rate ?? '',
-            gstRate: prod.gstRate ?? 0,
-            cases: r.cases === '' ? 0 : r.cases,
-            looseUnits: r.looseUnits === '' ? 1 : r.looseUnits,
-          }
-          : r
-      )
+      prev.map((r, i) => {
+        if (i !== idx) return r;
+        const hasManualCases = r.cases !== '' && r.cases !== undefined;
+        const hasManualPcs = r.looseUnits !== '' && r.looseUnits !== undefined;
+        let nextCases = '1';
+        let nextPcs = String(upc);
+        if (hasManualCases && Number(r.cases) > 0) {
+          nextCases = String(r.cases);
+          nextPcs = String(round2(Number(r.cases) * upc));
+        } else if (hasManualPcs && Number(r.looseUnits) > 0) {
+          nextPcs = String(r.looseUnits);
+          nextCases = String(Math.floor(Number(r.looseUnits) / upc));
+        }
+        return {
+          ...r,
+          productId: prod._id,
+          productQuery: prod.sku ? `${prod.sku} — ${prod.name}` : prod.name,
+          unitsPerCase: upc,
+          mrp: prod.mrp ?? '',
+          rate: prod.rate ?? '',
+          gstRate: prod.gstRate ?? 0,
+          cases: nextCases,
+          looseUnits: nextPcs,
+        };
+      })
     );
     setActiveProductRow(null);
+    setHighlightedProductIdx(0);
     setTimeout(() => {
-      pcsRefs.current[idx]?.focus();
-      pcsRefs.current[idx]?.select();
-    }, 0);
+      const target = casesRefs.current[idx] || pcsRefs.current[idx];
+      target?.focus();
+      target?.select();
+    }, 10);
   };
 
   const addLineAndFocus = (fromIdx) => {
@@ -368,16 +458,24 @@ export default function NewInvoicePage() {
           ewayBillNo,
           invoiceDiscountType,
           invoiceDiscountValue: Number(invoiceDiscountValue || 0),
-          items: validItems.map((r) => ({
-            productId: r.productId,
-            mrp: r.mrp !== '' ? Number(r.mrp) : undefined,
-            cases: Number(r.cases || 0),
-            looseUnits: Number(r.looseUnits || 0),
-            freeUnits: Number(r.freeUnits || 0),
-            rate: r.rate !== '' ? Number(r.rate) : undefined,
-            discountAmount: r.discountAmount !== '' ? Number(r.discountAmount) : 0,
-            gstRate: r.gstRate !== '' ? Number(r.gstRate) : undefined,
-          })),
+          items: validItems.map((r) => {
+            const prod = productMap.get(r.productId);
+            const upc = Math.max(1, Number(prod?.unitsPerCase || r.unitsPerCase || 1));
+            const totalBilledPcs =
+              r.looseUnits !== '' && r.looseUnits !== undefined
+                ? Math.max(0, Number(r.looseUnits || 0))
+                : Math.max(0, Number(r.cases || 0)) * upc;
+            return {
+              productId: r.productId,
+              mrp: r.mrp !== '' ? Number(r.mrp) : undefined,
+              cases: Math.floor(totalBilledPcs / upc),
+              looseUnits: totalBilledPcs % upc,
+              freeUnits: Number(r.freeUnits || 0),
+              rate: r.rate !== '' ? Number(r.rate) : undefined,
+              discountAmount: r.discountAmount !== '' ? Number(r.discountAmount) : 0,
+              gstRate: r.gstRate !== '' ? Number(r.gstRate) : undefined,
+            };
+          }),
         });
 
         await Promise.all([refreshCompanies(), loadMasters()]);
@@ -704,7 +802,6 @@ export default function NewInvoicePage() {
             </thead>
             <tbody className="divide-y divide-slate-100 tabular-nums">
               {summary.rows.map((row, idx) => {
-                const matches = activeProductRow === idx ? getProductMatches(row.productQuery) : [];
                 return (
                   <tr key={idx} className="align-middle hover:bg-slate-50/40">
                     <td className="px-3 py-2 text-center text-slate-400 font-medium">{idx + 1}</td>
@@ -717,8 +814,15 @@ export default function NewInvoicePage() {
                         }}
                         type="text"
                         value={row.productQuery}
-                        onFocus={() => setActiveProductRow(idx)}
-                        onBlur={() => setTimeout(() => setActiveProductRow((cur) => (cur === idx ? null : cur)), 160)}
+                        onFocus={() => {
+                          setActiveProductRow(idx);
+                          setHighlightedProductIdx(0);
+                          updateProductDropdownRect(idx);
+                        }}
+                        onClick={() => {
+                          setActiveProductRow(idx);
+                          updateProductDropdownRect(idx);
+                        }}
                         onChange={(e) => {
                           const val = e.target.value;
                           setItems((prev) =>
@@ -727,48 +831,34 @@ export default function NewInvoicePage() {
                             )
                           );
                           setActiveProductRow(idx);
+                          setHighlightedProductIdx(0);
+                          updateProductDropdownRect(idx);
                         }}
                         onKeyDown={(e) => {
-                          if (e.key === 'Enter') {
+                          const list = getProductMatches(row.productQuery);
+                          if (e.key === 'ArrowDown') {
                             e.preventDefault();
-                            const list = getProductMatches(row.productQuery);
+                            setActiveProductRow(idx);
+                            setHighlightedProductIdx((h) =>
+                              Math.min(h + 1, Math.max(0, list.length - 1))
+                            );
+                          } else if (e.key === 'ArrowUp') {
+                            e.preventDefault();
+                            setHighlightedProductIdx((h) => Math.max(0, h - 1));
+                          } else if (e.key === 'Enter') {
+                            e.preventDefault();
                             const exactSku = list.find(
                               (p) => p.sku?.toLowerCase() === row.productQuery.trim().toLowerCase()
                             );
-                            const picked = exactSku || list[0];
+                            const picked = exactSku || list[highlightedProductIdx] || list[0];
                             if (picked) selectProductForRow(idx, picked);
+                          } else if (e.key === 'Escape') {
+                            setActiveProductRow(null);
                           }
                         }}
                         placeholder="Code or product name…"
                         className="w-full h-9 px-2.5 text-xs border border-slate-200 rounded-lg bg-white focus:outline-none focus:border-[#8B1D24] focus:ring-2 focus:ring-[#8B1D24]/15"
                       />
-
-                      {activeProductRow === idx && matches.length > 0 && (
-                        <div className="absolute left-3 right-3 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-56 overflow-y-auto z-30 py-1">
-                          {matches.map((p) => (
-                            <button
-                              key={p._id}
-                              type="button"
-                              onMouseDown={(e) => {
-                                e.preventDefault();
-                                selectProductForRow(idx, p);
-                              }}
-                              className="w-full px-3 py-2 text-left hover:bg-slate-50 flex items-center justify-between gap-2 text-xs"
-                            >
-                              <div className="min-w-0">
-                                <p className="font-semibold text-slate-900 truncate">{p.name}</p>
-                                <p className="text-[10px] text-slate-400 font-mono">
-                                  {p.sku} · HSN {p.hsnCode} · {p.unitsPerCase}/case
-                                </p>
-                              </div>
-                              <div className="text-right shrink-0">
-                                <p className="font-semibold text-slate-800">{formatINR(p.rate)}</p>
-                                <p className="text-[10px] text-slate-400">Stock: {p.stockQty}</p>
-                              </div>
-                            </button>
-                          ))}
-                        </div>
-                      )}
                     </td>
 
                     {/* MRP */}
@@ -796,11 +886,25 @@ export default function NewInvoicePage() {
                         type="number"
                         min="0"
                         value={row.cases}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const val = e.target.value;
                           setItems((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, cases: e.target.value } : r))
-                          )
-                        }
+                            prev.map((r, i) => {
+                              if (i !== idx) return r;
+                              if (val === '') {
+                                return { ...r, cases: '', looseUnits: '' };
+                              }
+                              const p = r.productId ? productMap.get(r.productId) : null;
+                              const upc = Math.max(1, Number(p?.unitsPerCase || r.unitsPerCase || 1));
+                              const casesNum = Math.max(0, Number(val));
+                              return {
+                                ...r,
+                                cases: val,
+                                looseUnits: String(round2(casesNum * upc)),
+                              };
+                            })
+                          );
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
@@ -822,11 +926,25 @@ export default function NewInvoicePage() {
                         type="number"
                         min="0"
                         value={row.looseUnits}
-                        onChange={(e) =>
+                        onChange={(e) => {
+                          const val = e.target.value;
                           setItems((prev) =>
-                            prev.map((r, i) => (i === idx ? { ...r, looseUnits: e.target.value } : r))
-                          )
-                        }
+                            prev.map((r, i) => {
+                              if (i !== idx) return r;
+                              if (val === '') {
+                                return { ...r, looseUnits: '', cases: '' };
+                              }
+                              const p = r.productId ? productMap.get(r.productId) : null;
+                              const upc = Math.max(1, Number(p?.unitsPerCase || r.unitsPerCase || 1));
+                              const pcsNum = Math.max(0, Number(val));
+                              return {
+                                ...r,
+                                looseUnits: val,
+                                cases: String(Math.floor(pcsNum / upc)),
+                              };
+                            })
+                          );
+                        }}
                         onKeyDown={(e) => {
                           if (e.key === 'Enter') {
                             e.preventDefault();
@@ -1123,6 +1241,64 @@ export default function NewInvoicePage() {
       >
         <InvoicePrintView invoice={printInvoice} company={activeCompany} />
       </Modal>
+
+      {/* Portal Product Autocomplete Dropdown (prevents table overflow clipping) */}
+      {activeProductRow !== null &&
+        productDropdownRect &&
+        createPortal(
+          <div
+            data-invoice-product-dropdown
+            style={{
+              position: 'fixed',
+              top: productDropdownRect.top,
+              left: productDropdownRect.left,
+              width: productDropdownRect.width,
+              zIndex: 50,
+            }}
+            className="max-h-64 overflow-y-auto rounded-xl border border-slate-200 bg-white py-1 shadow-lg"
+          >
+            {(() => {
+              const activeMatches = getProductMatches(items[activeProductRow]?.productQuery || '');
+              if (activeMatches.length === 0) {
+                return (
+                  <div className="px-3 py-2.5 text-xs text-slate-400">
+                    No matching products found
+                  </div>
+                );
+              }
+              return activeMatches.map((p, mIdx) => {
+                const isHl = mIdx === highlightedProductIdx;
+                return (
+                  <button
+                    key={p._id}
+                    type="button"
+                    onMouseDown={(e) => {
+                      e.preventDefault();
+                      selectProductForRow(activeProductRow, p);
+                    }}
+                    className={`flex w-full items-center justify-between gap-2 px-3 py-2 text-left text-xs transition-colors ${
+                      isHl ? 'bg-red-50 text-[#8B1D24]' : 'hover:bg-slate-50'
+                    }`}
+                  >
+                    <div className="min-w-0">
+                      <p className="truncate font-semibold text-slate-900">{p.name}</p>
+                      <p className="font-mono text-[10px] text-slate-400">
+                        {p.sku || '—'} · HSN {p.hsnCode || '—'} · {p.unitsPerCase || 1}/case
+                      </p>
+                    </div>
+                    <div className="shrink-0 text-right">
+                      <p className="font-semibold tabular-nums text-slate-800">
+                        {formatINR(p.rate)}
+                      </p>
+                      <p className="text-[10px] text-slate-400">Stock: {p.stockQty ?? 0}</p>
+                    </div>
+                  </button>
+                );
+              });
+            })()}
+          </div>,
+          document.body
+        )}
     </div>
   );
 }
