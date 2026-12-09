@@ -6,6 +6,7 @@ import Beat from '../models/Beat.js';
 import Vehicle from '../models/Vehicle.js';
 import Shop from '../models/Shop.js';
 import { enrichPrincipals } from './principals.js';
+import { enrichSalesmen, enrichBeats, enrichVehicles } from './logistics.js';
 import { authenticate, requireCompanyScope } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -115,9 +116,10 @@ registerCrud({
   Model: Salesman,
   populate: ['assignedBeatId', 'assignedVehicleId'],
   defaultSort: { name: 1 },
+  enrichItems: enrichSalesmen,
   transformBody: (body) => ({
     name: body.name,
-    phone: body.phone,
+    phone: body.phone || '',
     employeeCode: (body.employeeCode ?? body.code ?? '').toUpperCase(),
     email: body.email || '',
     assignedBeatId: cleanOptionalId(body.assignedBeatId),
@@ -133,34 +135,23 @@ registerCrud({
   defaultSort: { name: 1 },
   transformBody: (body) => ({
     name: body.name,
-    areaCode: body.areaCode ?? body.code ?? body.area ?? '',
+    areaCode: (body.areaCode ?? body.code ?? body.area ?? '').toUpperCase(),
     deliveryDay: body.deliveryDay ?? body.dayOfWeek ?? 'Daily',
     assignedSalesmanId: cleanOptionalId(body.assignedSalesmanId ?? body.salesmanId),
     assignedVehicleId: cleanOptionalId(body.assignedVehicleId),
     status: body.status || 'Active',
   }),
-  enrichItems: async (beats, companyId) => {
-    const counts = await Shop.aggregate([
-      { $match: { companyId, beatId: { $ne: null } } },
-      { $group: { _id: '$beatId', count: { $sum: 1 } } },
-    ]);
-    const countMap = new Map(counts.map((c) => [c._id.toString(), c.count]));
-    return beats.map((b) => {
-      const obj = b.toObject ? b.toObject() : b;
-      return {
-        ...obj,
-        totalShops: countMap.get(obj._id.toString()) || 0,
-      };
-    });
-  },
+  enrichItems: enrichBeats,
 });
 
 registerCrud({
   path: '/vehicles',
   Model: Vehicle,
   defaultSort: { vehicleNumber: 1 },
+  enrichItems: enrichVehicles,
   transformBody: (body) => ({
-    vehicleNumber: (body.vehicleNumber || '').toUpperCase(),
+    code: (body.code || '').toUpperCase(),
+    vehicleNumber: body.vehicleNumber ?? body.name ?? '',
     vehicleType: body.vehicleType ?? body.model ?? 'Pickup Van',
     driverName: body.driverName || '',
     driverPhone: body.driverPhone || '',

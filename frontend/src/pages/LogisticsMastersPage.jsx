@@ -1,32 +1,51 @@
 import { useState, useEffect, useCallback } from 'react';
-import { Plus, Pencil, Trash2, Users, MapPin, Truck } from 'lucide-react';
+import { Link } from 'react-router-dom';
+import {
+  ChevronRight,
+  UserRound,
+  MapPin,
+  Truck,
+  Plus,
+  Pencil,
+  Power,
+  Trash2,
+  Check,
+  X,
+  CheckCircle2,
+  AlertTriangle,
+} from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import Modal from '../components/Modal';
 
 const TABS = [
-  { id: 'salesmen', label: 'Salesmen', singular: 'Salesman', icon: Users },
-  { id: 'beats', label: 'Beats', singular: 'Beat', icon: MapPin },
-  { id: 'vehicles', label: 'Vehicles', singular: 'Vehicle', icon: Truck },
+  {
+    id: 'salesmen',
+    label: 'Salesmen',
+    singular: 'Salesman',
+    endpoint: '/salesmen',
+    placeholder: 'New salesman name',
+    helper: 'Printed as “Salesman” on the invoice. Add “COUNTER SALES” for walk-in customers.',
+    icon: UserRound,
+  },
+  {
+    id: 'beats',
+    label: 'Beats',
+    singular: 'Beat',
+    endpoint: '/beats',
+    placeholder: 'New beat name',
+    helper: 'Delivery routes and areas used to group shops and filter daily reports.',
+    icon: MapPin,
+  },
+  {
+    id: 'vehicles',
+    label: 'Vehicles',
+    singular: 'Vehicle',
+    endpoint: '/vehicles',
+    placeholder: 'New vehicle name / number',
+    helper: 'Delivery vans and bikes selected on invoices and daily loading summaries.',
+    icon: Truck,
+  },
 ];
-
-const DELIVERY_DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday', 'Daily'];
-const VEHICLE_TYPES = ['Tempo', 'Mini Truck', 'Pickup Van', 'Cargo Auto', 'Container Truck'];
-
-const StatusPill = ({ status }) => {
-  const active = status !== 'Inactive';
-  return (
-    <span
-      className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-[11px] font-medium border ${
-        active
-          ? 'bg-emerald-50 text-emerald-700 border-emerald-200'
-          : 'bg-slate-100 text-slate-500 border-slate-200'
-      }`}
-    >
-      {status || 'Active'}
-    </span>
-  );
-};
 
 export default function LogisticsMastersPage({ initialTab = 'salesmen' }) {
   const { activeCompany } = useAuth();
@@ -36,623 +55,454 @@ export default function LogisticsMastersPage({ initialTab = 'salesmen' }) {
     setActiveTab(initialTab);
   }, [initialTab]);
 
-  const handleSelectTab = (tabId) => {
-    setActiveTab(tabId);
-  };
-
   const [salesmen, setSalesmen] = useState([]);
   const [beats, setBeats] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [loading, setLoading] = useState(true);
 
-  const [modalOpen, setModalOpen] = useState(false);
+  // Top Inline Quick-Add Form
+  const [newCode, setNewCode] = useState('');
+  const [newName, setNewName] = useState('');
+  const [adding, setAdding] = useState(false);
+
+  // Inline Row Editing
   const [editingId, setEditingId] = useState(null);
-  const [form, setForm] = useState({});
+  const [editCode, setEditCode] = useState('');
+  const [editName, setEditName] = useState('');
+  const [savingId, setSavingId] = useState(null);
+
+  const [banner, setBanner] = useState(null);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
-    try {
-      const [smRes, bRes, vRes] = await Promise.all([
-        api.get('/masters/salesmen'),
-        api.get('/masters/beats'),
-        api.get('/masters/vehicles'),
-      ]);
-      setSalesmen(smRes.data.items || []);
-      setBeats(bRes.data.items || []);
-      setVehicles(vRes.data.items || []);
-    } catch (err) {
-      console.error(err);
-    } finally {
-      setLoading(false);
+    const params = activeCompany?._id ? { _company: activeCompany._id } : undefined;
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        const [smRes, bRes, vRes] = await Promise.all([
+          api.get('/salesmen', { params }),
+          api.get('/beats', { params }),
+          api.get('/vehicles', { params }),
+        ]);
+        setSalesmen(smRes.data.items || []);
+        setBeats(bRes.data.items || []);
+        setVehicles(vRes.data.items || []);
+        setBanner((prev) => (prev?.type === 'error' ? null : prev));
+        setLoading(false);
+        return;
+      } catch (err) {
+        const status = err.response?.status;
+        const isTransient = !status || status >= 500;
+        if (isTransient && attempt < 4) {
+          await new Promise((r) => setTimeout(r, 900));
+          continue;
+        }
+        console.error(err);
+        setBanner({
+          type: 'error',
+          text: err.response?.data?.message || 'Failed to load salesmen, beats, and vehicles.',
+        });
+      }
     }
+    setLoading(false);
   }, [activeCompany?._id]);
 
   useEffect(() => {
     loadAll();
   }, [loadAll]);
 
-  const openCreate = () => {
-    setEditingId(null);
-    if (activeTab === 'salesmen') {
-      setForm({
-        name: '',
-        phone: '',
-        employeeCode: '',
-        assignedBeatId: '',
-        assignedVehicleId: '',
-        status: 'Active',
-      });
-    } else if (activeTab === 'beats') {
-      setForm({
-        name: '',
-        areaCode: '',
-        deliveryDay: 'Monday',
-        assignedSalesmanId: '',
-        assignedVehicleId: '',
-        status: 'Active',
-      });
-    } else {
-      setForm({
-        vehicleNumber: '',
-        vehicleType: 'Pickup Van',
-        driverName: '',
-        driverPhone: '',
-        capacityCases: 160,
-        status: 'Active',
-      });
-    }
-    setModalOpen(true);
-  };
-
-  const openEdit = (item) => {
-    setEditingId(item._id);
-    if (activeTab === 'salesmen') {
-      setForm({
-        ...item,
-        employeeCode: item.employeeCode ?? item.code ?? '',
-        assignedBeatId: item.assignedBeatId?._id || '',
-        assignedVehicleId: item.assignedVehicleId?._id || item.vehicleId?._id || '',
-        status: item.status || (item.isActive === false ? 'Inactive' : 'Active'),
-      });
-    } else if (activeTab === 'beats') {
-      setForm({
-        ...item,
-        areaCode: item.areaCode ?? ([item.code, item.area].filter(Boolean).join(' · ') || ''),
-        deliveryDay: item.deliveryDay ?? item.dayOfWeek ?? 'Daily',
-        assignedSalesmanId: item.assignedSalesmanId?._id || item.salesmanId?._id || '',
-        assignedVehicleId: item.assignedVehicleId?._id || '',
-        status: item.status || 'Active',
-      });
-    } else {
-      setForm({
-        ...item,
-        vehicleType: item.vehicleType ?? item.model ?? 'Pickup Van',
-        status: item.status || (item.isActive === false ? 'Inactive' : 'Active'),
-      });
-    }
-    setModalOpen(true);
-  };
-
-  const handleSave = async (e) => {
-    e.preventDefault();
-    try {
-      const payload = { ...form };
-      if (payload.assignedBeatId === '') payload.assignedBeatId = null;
-      if (payload.assignedVehicleId === '') payload.assignedVehicleId = null;
-      if (payload.assignedSalesmanId === '') payload.assignedSalesmanId = null;
-
-      if (editingId) {
-        await api.put(`/masters/${activeTab}/${editingId}`, payload);
-      } else {
-        await api.post(`/masters/${activeTab}`, payload);
-      }
-      setModalOpen(false);
-      await loadAll();
-    } catch (err) {
-      alert(err.response?.data?.message || 'Failed to save record');
-    }
-  };
-
-  const handleDelete = async (id) => {
-    if (!window.confirm('Delete this record?')) return;
-    try {
-      await api.delete(`/masters/${activeTab}/${id}`);
-      await loadAll();
-    } catch (err) {
-      alert(err.response?.data?.message || 'Failed to delete record');
-    }
-  };
-
   const currentTabMeta = TABS.find((t) => t.id === activeTab) || TABS[0];
-  const counts = { salesmen: salesmen.length, beats: beats.length, vehicles: vehicles.length };
+
+  const dataByTab = {
+    salesmen,
+    beats,
+    vehicles,
+  };
+  const rows = dataByTab[activeTab] || [];
+
+  const handleSelectTab = (tabId) => {
+    setActiveTab(tabId);
+    setEditingId(null);
+    setNewCode('');
+    setNewName('');
+  };
+
+  const handleQuickAdd = async (e) => {
+    e.preventDefault();
+    const trimmedName = newName.trim();
+    if (!trimmedName) return;
+
+    setAdding(true);
+    setBanner(null);
+    try {
+      const code = newCode.trim().toUpperCase();
+      let payload;
+      if (activeTab === 'salesmen') {
+        payload = { employeeCode: code, code, name: trimmedName, status: 'Active' };
+      } else if (activeTab === 'beats') {
+        payload = { areaCode: code, code, name: trimmedName, status: 'Active' };
+      } else {
+        payload = { code, vehicleNumber: trimmedName, name: trimmedName, status: 'Active' };
+      }
+
+      await api.post(currentTabMeta.endpoint, payload);
+      setNewCode('');
+      setNewName('');
+      setBanner({
+        type: 'success',
+        text: `Added ${currentTabMeta.singular.toLowerCase()} "${trimmedName}".`,
+      });
+      await loadAll();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err.response?.data?.message || `Failed to add ${currentTabMeta.singular.toLowerCase()}.`,
+      });
+    } finally {
+      setAdding(false);
+    }
+  };
+
+  const startEdit = (row) => {
+    setEditingId(row._id);
+    setEditCode(row.code || row.employeeCode || row.areaCode || '');
+    setEditName(row.name || row.vehicleNumber || '');
+  };
+
+  const cancelEdit = () => {
+    setEditingId(null);
+    setEditCode('');
+    setEditName('');
+  };
+
+  const saveEdit = async (row) => {
+    const trimmedName = editName.trim();
+    if (!trimmedName) return;
+    setSavingId(row._id);
+    setBanner(null);
+    try {
+      const code = editCode.trim().toUpperCase();
+      let payload;
+      if (activeTab === 'salesmen') {
+        payload = { employeeCode: code, code, name: trimmedName };
+      } else if (activeTab === 'beats') {
+        payload = { areaCode: code, code, name: trimmedName };
+      } else {
+        payload = { code, vehicleNumber: trimmedName, name: trimmedName };
+      }
+
+      await api.put(`${currentTabMeta.endpoint}/${row._id}`, payload);
+      setEditingId(null);
+      await loadAll();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err.response?.data?.message || `Failed to update ${currentTabMeta.singular.toLowerCase()}.`,
+      });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleToggleStatus = async (row) => {
+    setSavingId(row._id);
+    setBanner(null);
+    try {
+      const nextStatus = row.status === 'Inactive' ? 'Active' : 'Inactive';
+      await api.put(`${currentTabMeta.endpoint}/${row._id}`, { status: nextStatus });
+      await loadAll();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err.response?.data?.message || 'Failed to update status.',
+      });
+    } finally {
+      setSavingId(null);
+    }
+  };
+
+  const handleDelete = async (row) => {
+    if ((row.invoicesCount ?? 0) > 0) return;
+    const displayName = row.name || row.vehicleNumber || 'record';
+    if (!window.confirm(`Delete ${currentTabMeta.singular.toLowerCase()} "${displayName}"?`)) return;
+
+    setSavingId(row._id);
+    setBanner(null);
+    try {
+      await api.delete(`${currentTabMeta.endpoint}/${row._id}`);
+      setBanner({
+        type: 'success',
+        text: `Deleted ${currentTabMeta.singular.toLowerCase()} "${displayName}".`,
+      });
+      await loadAll();
+    } catch (err) {
+      setBanner({
+        type: 'error',
+        text: err.response?.data?.message || 'Failed to delete record.',
+      });
+    } finally {
+      setSavingId(null);
+    }
+  };
 
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h1 className="text-xl font-bold text-slate-900">Salesmen, Beats & Vehicles</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Unified field logistics masters — cross-link Salesmen, Routes (Beats), and Delivery Vehicles
-          </p>
-        </div>
-        <button
-          onClick={openCreate}
-          className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#7F1D2E] hover:bg-[#8C1D38] text-white text-xs font-semibold shadow-sm"
-        >
-          <Plus className="w-4 h-4" />
-          Add {currentTabMeta.singular}
-        </button>
+    <div className="mx-auto max-w-[1600px]">
+      {/* Breadcrumb & Header */}
+      <div className="mb-5">
+        <nav className="mb-1 flex items-center gap-1.5 text-xs text-slate-500">
+          <Link to="/masters" className="hover:text-slate-800">
+            Masters
+          </Link>
+          <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+          <span className="font-medium text-slate-700">Salesmen, Beats &amp; Vehicles</span>
+        </nav>
+        <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-[30px]">
+          Salesmen, Beats &amp; Vehicles
+        </h1>
+        <p className="mt-1 text-sm text-slate-500">
+          Pick lists for the invoice header and filters for the daily reports.
+        </p>
       </div>
 
-      {/* Summary Strip */}
-      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+      {/* 3-Tab Underline Navigation */}
+      <div className="mb-4 flex flex-wrap gap-1 border-b border-slate-200">
         {TABS.map((tab) => {
           const Icon = tab.icon;
-          const isSelected = activeTab === tab.id;
+          const isActive = activeTab === tab.id;
+          const count = (dataByTab[tab.id] || []).length;
           return (
             <button
               key={tab.id}
               type="button"
               onClick={() => handleSelectTab(tab.id)}
-              className={`text-left bg-white rounded-xl shadow-sm p-4 border transition-all flex items-center justify-between ${
-                isSelected
-                  ? 'border-[#7F1D2E] ring-2 ring-[#7F1D2E]/10'
-                  : 'border-slate-200/80 hover:border-slate-300'
-              }`}
-            >
-              <div>
-                <p className="text-xs font-medium text-slate-500">{tab.label}</p>
-                <p className="text-2xl font-bold text-slate-900 mt-0.5 tabular-nums">{counts[tab.id]}</p>
-              </div>
-              <div
-                className={`w-10 h-10 rounded-xl flex items-center justify-center ${
-                  isSelected ? 'bg-[#7F1D2E] text-white' : 'bg-slate-100 text-slate-600'
-                }`}
-              >
-                <Icon className="w-5 h-5" />
-              </div>
-            </button>
-          );
-        })}
-      </div>
-
-      {/* Tabs */}
-      <div className="flex flex-wrap items-center gap-1 border-b border-slate-200">
-        {TABS.map((tab) => {
-          const Icon = tab.icon;
-          return (
-            <button
-              key={tab.id}
-              type="button"
-              onClick={() => handleSelectTab(tab.id)}
-              className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-                activeTab === tab.id
-                  ? 'border-[#7F1D2E] text-[#7F1D2E]'
+              className={`-mb-px inline-flex cursor-pointer items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${
+                isActive
+                  ? 'border-[#8B1D24] text-[#8B1D24]'
                   : 'border-transparent text-slate-500 hover:text-slate-800'
               }`}
             >
-              <Icon className="w-3.5 h-3.5" />
-              {tab.label} ({counts[tab.id]})
+              <Icon className="h-4 w-4" />
+              <span>
+                {tab.label} ({count})
+              </span>
             </button>
           );
         })}
       </div>
 
-      {/* Table Card */}
-      <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
-        <div className="overflow-x-auto">
-          {activeTab === 'salesmen' && (
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase text-[11px] border-b border-slate-200">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Name</th>
-                  <th className="px-4 py-3 font-semibold">Phone</th>
-                  <th className="px-4 py-3 font-semibold">Employee Code</th>
-                  <th className="px-4 py-3 font-semibold">Assigned Beat</th>
-                  <th className="px-4 py-3 font-semibold">Assigned Vehicle</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {salesmen.length === 0 && !loading ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-8 text-center text-slate-400">
-                      No salesmen added yet. Click &quot;Add Salesman&quot; to create one.
-                    </td>
-                  </tr>
-                ) : (
-                  salesmen.map((sm) => (
-                    <tr key={sm._id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-semibold text-slate-900">{sm.name}</td>
-                      <td className="px-4 py-3 text-slate-600 tabular-nums">{sm.phone || '—'}</td>
-                      <td className="px-4 py-3 font-mono text-slate-700">
-                        {sm.employeeCode || sm.code || '—'}
-                      </td>
-                      <td className="px-4 py-3 text-slate-700">{sm.assignedBeatId?.name || '—'}</td>
-                      <td className="px-4 py-3 font-mono text-slate-700">
-                        {sm.assignedVehicleId?.vehicleNumber || sm.vehicleId?.vehicleNumber || '—'}
-                      </td>
-                      <td className="px-4 py-3">
-                        <StatusPill status={sm.status || (sm.isActive === false ? 'Inactive' : 'Active')} />
-                      </td>
-                      <td className="px-4 py-3 text-right space-x-1">
-                        <button onClick={() => openEdit(sm)} className="p-1.5 rounded hover:bg-slate-100 text-slate-600">
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button onClick={() => handleDelete(sm._id)} className="p-1.5 rounded hover:bg-rose-50 text-[#7F1D2E]">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
+      {banner && (
+        <div
+          className={`mb-4 flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+            banner.type === 'success'
+              ? 'border-emerald-200 bg-emerald-50 text-emerald-900'
+              : 'border-red-200 bg-red-50 text-red-800'
+          }`}
+        >
+          <div className="flex items-center gap-2">
+            {banner.type === 'success' ? (
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-emerald-600" />
+            ) : (
+              <AlertTriangle className="h-4 w-4 shrink-0 text-red-600" />
+            )}
+            <span className="font-medium">{banner.text}</span>
+          </div>
+          <button
+            type="button"
+            onClick={() => setBanner(null)}
+            className="text-xs font-medium opacity-70 hover:opacity-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
-          {activeTab === 'beats' && (
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase text-[11px] border-b border-slate-200">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Beat Name</th>
-                  <th className="px-4 py-3 font-semibold">Area / Code</th>
-                  <th className="px-4 py-3 font-semibold">Delivery Day</th>
-                  <th className="px-4 py-3 font-semibold">Assigned Salesman</th>
-                  <th className="px-4 py-3 font-semibold">Assigned Vehicle</th>
-                  <th className="px-4 py-3 font-semibold text-right">Total Shops</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold text-right">Actions</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 tabular-nums">
-                {beats.length === 0 && !loading ? (
-                  <tr>
-                    <td colSpan={8} className="px-4 py-8 text-center text-slate-400">
-                      No beats added yet. Click &quot;Add Beat&quot; to create a route.
-                    </td>
-                  </tr>
-                ) : (
-                  beats.map((b) => (
-                    <tr key={b._id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-semibold text-slate-900">{b.name}</td>
-                      <td className="px-4 py-3 text-slate-600">
-                        {b.areaCode || [b.code, b.area].filter(Boolean).join(' · ') || '—'}
-                      </td>
-                      <td className="px-4 py-3 text-slate-700">{b.deliveryDay || b.dayOfWeek || 'Daily'}</td>
-                      <td className="px-4 py-3 text-slate-700">
-                        {b.assignedSalesmanId?.name || b.salesmanId?.name || '—'}
-                      </td>
-                      <td className="px-4 py-3 font-mono text-slate-700">
-                        {b.assignedVehicleId?.vehicleNumber || '—'}
-                      </td>
-                      <td className="px-4 py-3 text-right font-semibold text-slate-900">{b.totalShops ?? 0}</td>
-                      <td className="px-4 py-3">
-                        <StatusPill status={b.status || 'Active'} />
-                      </td>
-                      <td className="px-4 py-3 text-right space-x-1">
-                        <button onClick={() => openEdit(b)} className="p-1.5 rounded hover:bg-slate-100 text-slate-600">
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button onClick={() => handleDelete(b._id)} className="p-1.5 rounded hover:bg-rose-50 text-[#7F1D2E]">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
+      {/* Unified Card with Inline Quick-Add Form & Table */}
+      <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-sm">
+        {/* Top Inline Quick-Add Form */}
+        <form
+          onSubmit={handleQuickAdd}
+          className="flex flex-col gap-2 border-b border-slate-100 p-4 sm:flex-row sm:items-center"
+        >
+          <input
+            type="text"
+            maxLength={20}
+            value={newCode}
+            onChange={(e) => setNewCode(e.target.value.toUpperCase())}
+            placeholder="Code (optional)"
+            aria-label="Code (optional)"
+            className="h-10 rounded-lg border border-slate-200 bg-white px-3 font-mono text-sm uppercase text-slate-900 placeholder:normal-case placeholder:font-sans placeholder:text-slate-400 focus:border-[#8B1D24] focus:outline-none sm:w-40"
+          />
+          <input
+            type="text"
+            value={newName}
+            onChange={(e) => setNewName(e.target.value)}
+            placeholder={currentTabMeta.placeholder}
+            aria-label={currentTabMeta.placeholder}
+            className="h-10 flex-1 rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#8B1D24] focus:outline-none"
+          />
+          <button
+            type="submit"
+            disabled={!newName.trim() || adding}
+            className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center gap-2 rounded-lg bg-[#8B1D24] px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#73161C] disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            <Plus className="h-4 w-4" />
+            {adding ? 'Adding...' : 'Add'}
+          </button>
+        </form>
 
-          {activeTab === 'vehicles' && (
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase text-[11px] border-b border-slate-200">
+        {/* Tab-Specific Helper Line */}
+        <p className="px-4 pt-3 text-xs text-slate-500">{currentTabMeta.helper}</p>
+
+        {/* Data Table */}
+        <div className="mt-2 overflow-x-auto">
+          <table className="w-full min-w-[560px] text-left text-sm">
+            <thead className="border-y border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="w-32 px-4 py-3">Code</th>
+                <th className="px-4 py-3">Name</th>
+                <th className="px-4 py-3 text-right">Invoices</th>
+                <th className="px-4 py-3">Status</th>
+                <th className="w-32 px-4 py-3 text-right">Actions</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Vehicle Number</th>
-                  <th className="px-4 py-3 font-semibold">Type</th>
-                  <th className="px-4 py-3 font-semibold">Driver Name & Phone</th>
-                  <th className="px-4 py-3 font-semibold text-right">Capacity (Cases)</th>
-                  <th className="px-4 py-3 font-semibold">Status</th>
-                  <th className="px-4 py-3 font-semibold text-right">Actions</th>
+                  <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-400">
+                    Loading {currentTabMeta.label.toLowerCase()}...
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 tabular-nums">
-                {vehicles.length === 0 && !loading ? (
-                  <tr>
-                    <td colSpan={6} className="px-4 py-8 text-center text-slate-400">
-                      No vehicles added yet. Click &quot;Add Vehicle&quot; to register one.
-                    </td>
-                  </tr>
-                ) : (
-                  vehicles.map((v) => (
-                    <tr key={v._id} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-mono font-semibold text-slate-900">{v.vehicleNumber}</td>
-                      <td className="px-4 py-3 text-slate-700">{v.vehicleType || v.model || '—'}</td>
-                      <td className="px-4 py-3 text-slate-700">
-                        <p className="font-medium text-slate-900">{v.driverName || '—'}</p>
-                        {v.driverPhone && <p className="text-[11px] text-slate-400">{v.driverPhone}</p>}
+              ) : rows.length === 0 ? (
+                <tr>
+                  <td colSpan={5} className="px-4 py-10 text-center text-sm text-slate-400">
+                    No {currentTabMeta.label.toLowerCase()} added yet. Use the bar above to add one.
+                  </td>
+                </tr>
+              ) : (
+                rows.map((row) => {
+                  const isEditing = editingId === row._id;
+                  const isActive = row.status !== 'Inactive';
+                  const displayCode = row.code || row.employeeCode || row.areaCode || '';
+                  const displayName = row.name || row.vehicleNumber || '—';
+                  const invCount = Number(row.invoicesCount ?? 0);
+
+                  return (
+                    <tr key={row._id} className="hover:bg-slate-50/70">
+                      <td className="w-32 px-4 py-3 font-mono text-xs text-slate-700">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            maxLength={20}
+                            value={editCode}
+                            onChange={(e) => setEditCode(e.target.value.toUpperCase())}
+                            placeholder="Code"
+                            className="h-8 w-full rounded-md border border-slate-300 px-2 font-mono text-xs uppercase text-slate-900 focus:border-[#8B1D24] focus:outline-none"
+                          />
+                        ) : (
+                          displayCode || '—'
+                        )}
                       </td>
-                      <td className="px-4 py-3 text-right font-semibold text-slate-800">{v.capacityCases ?? 0}</td>
+
+                      <td className="px-4 py-3 font-medium text-slate-700">
+                        {isEditing ? (
+                          <input
+                            type="text"
+                            value={editName}
+                            onChange={(e) => setEditName(e.target.value)}
+                            onKeyDown={(e) => {
+                              if (e.key === 'Enter') {
+                                e.preventDefault();
+                                saveEdit(row);
+                              } else if (e.key === 'Escape') {
+                                cancelEdit();
+                              }
+                            }}
+                            autoFocus
+                            className="h-8 w-full rounded-md border border-slate-300 px-2.5 text-sm font-medium text-slate-900 focus:border-[#8B1D24] focus:outline-none"
+                          />
+                        ) : (
+                          displayName
+                        )}
+                      </td>
+
+                      <td className="px-4 py-3 text-right tabular-nums text-slate-700">
+                        {invCount}
+                      </td>
+
                       <td className="px-4 py-3">
-                        <StatusPill status={v.status || (v.isActive === false ? 'Inactive' : 'Active')} />
+                        <span
+                          className={`inline-flex items-center rounded-full px-2.5 py-0.5 text-xs font-medium ring-1 ring-inset ${
+                            isActive
+                              ? 'bg-emerald-50 text-emerald-700 ring-emerald-600/15'
+                              : 'bg-slate-100 text-slate-600 ring-slate-300'
+                          }`}
+                        >
+                          {isActive ? 'Active' : 'Inactive'}
+                        </span>
                       </td>
-                      <td className="px-4 py-3 text-right space-x-1">
-                        <button onClick={() => openEdit(v)} className="p-1.5 rounded hover:bg-slate-100 text-slate-600">
-                          <Pencil className="w-3.5 h-3.5" />
-                        </button>
-                        <button onClick={() => handleDelete(v._id)} className="p-1.5 rounded hover:bg-rose-50 text-[#7F1D2E]">
-                          <Trash2 className="w-3.5 h-3.5" />
-                        </button>
+
+                      <td className="w-32 whitespace-nowrap px-4 py-3 text-right">
+                        {isEditing ? (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              disabled={!editName.trim() || savingId === row._id}
+                              onClick={() => saveEdit(row)}
+                              title="Save"
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg bg-[#8B1D24] text-white hover:bg-[#73161C] disabled:opacity-50"
+                            >
+                              <Check className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={cancelEdit}
+                              title="Cancel"
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg border border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                            >
+                              <X className="h-4 w-4" />
+                            </button>
+                          </div>
+                        ) : (
+                          <div className="inline-flex items-center gap-1">
+                            <button
+                              type="button"
+                              onClick={() => startEdit(row)}
+                              title="Edit"
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={savingId === row._id}
+                              onClick={() => handleToggleStatus(row)}
+                              title={isActive ? 'Deactivate' : 'Activate'}
+                              className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-slate-600 hover:bg-slate-100 hover:text-slate-900 disabled:opacity-40"
+                            >
+                              <Power className="h-4 w-4" />
+                            </button>
+                            {invCount === 0 && (
+                              <button
+                                type="button"
+                                disabled={savingId === row._id}
+                                onClick={() => handleDelete(row)}
+                                title="Delete"
+                                className="inline-flex h-8 w-8 cursor-pointer items-center justify-center rounded-lg text-red-500 hover:bg-red-50 disabled:opacity-40"
+                              >
+                                <Trash2 className="h-4 w-4" />
+                              </button>
+                            )}
+                          </div>
+                        )}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          )}
-          {loading && <p className="p-6 text-center text-xs text-slate-400">Loading logistics masters...</p>}
+                  );
+                })
+              )}
+            </tbody>
+          </table>
         </div>
       </div>
-
-      {/* Add / Edit Modal */}
-      <Modal
-        open={modalOpen}
-        onClose={() => setModalOpen(false)}
-        title={`${editingId ? 'Edit' : '+ Add'} ${currentTabMeta.singular}`}
-        maxWidth="max-w-xl"
-      >
-        <form onSubmit={handleSave} className="space-y-3.5">
-          {activeTab === 'salesmen' && (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Salesman Name *</label>
-                  <input
-                    required
-                    value={form.name || ''}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="e.g. Arjun Deshmukh"
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Phone *</label>
-                  <input
-                    required
-                    value={form.phone || ''}
-                    onChange={(e) => setForm({ ...form, phone: e.target.value })}
-                    placeholder="9820451100"
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Employee Code</label>
-                  <input
-                    value={form.employeeCode || ''}
-                    onChange={(e) => setForm({ ...form, employeeCode: e.target.value.toUpperCase() })}
-                    placeholder="SM-01"
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
-                  <select
-                    value={form.status || 'Active'}
-                    onChange={(e) => setForm({ ...form, status: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Assigned Beat (Optional)</label>
-                  <select
-                    value={form.assignedBeatId || ''}
-                    onChange={(e) => setForm({ ...form, assignedBeatId: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                  >
-                    <option value="">None</option>
-                    {beats.map((b) => (
-                      <option key={b._id} value={b._id}>{b.name}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Assigned Vehicle (Optional)</label>
-                  <select
-                    value={form.assignedVehicleId || ''}
-                    onChange={(e) => setForm({ ...form, assignedVehicleId: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                  >
-                    <option value="">None</option>
-                    {vehicles.map((v) => (
-                      <option key={v._id} value={v._id}>{v.vehicleNumber} ({v.vehicleType || v.model})</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </>
-          )}
-
-          {activeTab === 'beats' && (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Beat Name *</label>
-                  <input
-                    required
-                    value={form.name || ''}
-                    onChange={(e) => setForm({ ...form, name: e.target.value })}
-                    placeholder="e.g. Sitabuldi Route"
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Area / Code</label>
-                  <input
-                    value={form.areaCode || ''}
-                    onChange={(e) => setForm({ ...form, areaCode: e.target.value })}
-                    placeholder="e.g. BT-SIT · Sitabuldi"
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Delivery Day</label>
-                  <select
-                    value={form.deliveryDay || 'Monday'}
-                    onChange={(e) => setForm({ ...form, deliveryDay: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                  >
-                    {DELIVERY_DAYS.map((d) => (
-                      <option key={d} value={d}>{d}</option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
-                  <select
-                    value={form.status || 'Active'}
-                    onChange={(e) => setForm({ ...form, status: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Assigned Salesman</label>
-                  <select
-                    value={form.assignedSalesmanId || ''}
-                    onChange={(e) => setForm({ ...form, assignedSalesmanId: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                  >
-                    <option value="">Unassigned</option>
-                    {salesmen.map((sm) => (
-                      <option key={sm._id} value={sm._id}>
-                        {sm.name} {sm.employeeCode || sm.code ? `(${sm.employeeCode || sm.code})` : ''}
-                      </option>
-                    ))}
-                  </select>
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Assigned Vehicle</label>
-                  <select
-                    value={form.assignedVehicleId || ''}
-                    onChange={(e) => setForm({ ...form, assignedVehicleId: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                  >
-                    <option value="">Unassigned</option>
-                    {vehicles.map((v) => (
-                      <option key={v._id} value={v._id}>{v.vehicleNumber}</option>
-                    ))}
-                  </select>
-                </div>
-              </div>
-            </>
-          )}
-
-          {activeTab === 'vehicles' && (
-            <>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-semibold text-slate-700 mb-1">Vehicle Number *</label>
-                  <input
-                    required
-                    value={form.vehicleNumber || ''}
-                    onChange={(e) => setForm({ ...form, vehicleNumber: e.target.value.toUpperCase() })}
-                    placeholder="MH31AB1234"
-                    className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Vehicle Type</label>
-                  <select
-                    value={form.vehicleType || 'Pickup Van'}
-                    onChange={(e) => setForm({ ...form, vehicleType: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                  >
-                    {VEHICLE_TYPES.map((vt) => (
-                      <option key={vt} value={vt}>{vt}</option>
-                    ))}
-                    {form.vehicleType && !VEHICLE_TYPES.includes(form.vehicleType) && (
-                      <option value={form.vehicleType}>{form.vehicleType}</option>
-                    )}
-                  </select>
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Driver Name</label>
-                  <input
-                    value={form.driverName || ''}
-                    onChange={(e) => setForm({ ...form, driverName: e.target.value })}
-                    placeholder="e.g. Ramesh Yadav"
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Driver Phone</label>
-                  <input
-                    value={form.driverPhone || ''}
-                    onChange={(e) => setForm({ ...form, driverPhone: e.target.value })}
-                    placeholder="9833011221"
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                  />
-                </div>
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Capacity (Cases)</label>
-                  <input
-                    type="number"
-                    min="0"
-                    value={form.capacityCases ?? 0}
-                    onChange={(e) => setForm({ ...form, capacityCases: Number(e.target.value) })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg"
-                  />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-slate-700 mb-1">Status</label>
-                  <select
-                    value={form.status || 'Active'}
-                    onChange={(e) => setForm({ ...form, status: e.target.value })}
-                    className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
-                  >
-                    <option value="Active">Active</option>
-                    <option value="Inactive">Inactive</option>
-                  </select>
-                </div>
-              </div>
-            </>
-          )}
-
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setModalOpen(false)}
-              className="px-4 py-2 rounded-lg border border-slate-200 text-xs font-medium text-slate-700"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              className="px-4 py-2 rounded-lg bg-[#7F1D2E] hover:bg-[#8C1D38] text-white text-xs font-semibold"
-            >
-              {editingId ? 'Save Changes' : 'Create'}
-            </button>
-          </div>
-        </form>
-      </Modal>
     </div>
   );
 }
