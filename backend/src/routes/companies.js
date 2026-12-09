@@ -1,7 +1,12 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import Company from '../models/Company.js';
 import User from '../models/User.js';
+import Invoice from '../models/Invoice.js';
+import Shop from '../models/Shop.js';
+import Product from '../models/Product.js';
 import { authenticate } from '../middleware/auth.js';
+import { round2 } from '../utils/gstCalculator.js';
 
 const router = express.Router();
 
@@ -11,10 +16,96 @@ router.use(authenticate);
 router.get('/', async (req, res, next) => {
   try {
     const companyIds = Array.from(
-      new Set([req.user.companyId?.toString(), ...(req.user.companies || []).map((c) => c.toString())].filter(Boolean))
+      new Set(
+        [req.user.companyId?.toString(), ...(req.user.companies || []).map((c) => c.toString())].filter(
+          Boolean
+        )
+      )
     );
-    const companies = await Company.find({ _id: { $in: companyIds } }).sort({ createdAt: 1 });
-    res.json({ companies });
+    const objectIds = companyIds
+      .filter((id) => mongoose.Types.ObjectId.isValid(id))
+      .map((id) => new mongoose.Types.ObjectId(id));
+
+    const [companies, invoiceStats, shopStats, productStats, users] = await Promise.all([
+      Company.find({ _id: { $in: objectIds } }).sort({ createdAt: 1 }),
+      Invoice.aggregate([
+        { $match: { companyId: { $in: objectIds }, status: { $ne: 'CANCELLED' } } },
+        {
+          $group: {
+            _id: '$companyId',
+            invoicesCount: { $sum: 1 },
+            billedAmount: { $sum: '$grandTotal' },
+          },
+        },
+      ]),
+      Shop.aggregate([
+        { $match: { companyId: { $in: objectIds }, isActive: { $ne: false } } },
+        { $group: { _id: '$companyId', count: { $sum: 1 } } },
+      ]),
+      Product.aggregate([
+        { $match: { companyId: { $in: objectIds }, isActive: { $ne: false } } },
+        { $group: { _id: '$companyId', count: { $sum: 1 } } },
+      ]),
+      User.find({
+        $or: [{ companyId: { $in: objectIds } }, { companies: { $in: objectIds } }],
+      }).select('companyId companies'),
+    ]);
+
+    const invMap = new Map(invoiceStats.map((s) => [s._id.toString(), s]));
+    const shopMap = new Map(shopStats.map((s) => [s._id.toString(), s.count]));
+    const prodMap = new Map(productStats.map((s) => [s._id.toString(), s.count]));
+
+    const userCountMap = new Map();
+    for (const u of users) {
+      const assignedSet = new Set(
+        [u.companyId?.toString(), ...(u.companies || []).map((c) => c.toString())].filter(Boolean)
+      );
+      for (const cid of assignedSet) {
+        userCountMap.set(cid, (userCountMap.get(cid) || 0) + 1);
+      }
+    }
+
+    const enriched = companies.map((c) => {
+      const obj = c.toObject();
+      const cid = obj._id.toString();
+      const inv = invMap.get(cid);
+      return {
+        ...obj,
+        invoicesCount: inv?.invoicesCount || 0,
+        billedAmount: round2(inv?.billedAmount || 0),
+        shopsCount: shopMap.get(cid) || 0,
+        productsCount: prodMap.get(cid) || 0,
+        usersCount: userCountMap.get(cid) || 1,
+      };
+    });
+
+    const totals = {
+      companiesCount: enriched.length,
+      totalInvoices: enriched.reduce((sum, c) => sum + c.invoicesCount, 0),
+      totalBilled: round2(enriched.reduce((sum, c) => sum + c.billedAmount, 0)),
+    };
+
+    res.json({ companies: enriched, totals });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/companies/:id
+router.get('/:id', async (req, res, next) => {
+  try {
+    const allowedIds = new Set([
+      req.user.companyId?.toString(),
+      ...(req.user.companies || []).map((c) => c.toString()),
+    ]);
+    if (!allowedIds.has(req.params.id)) {
+      return res.status(403).json({ message: 'Access denied for this company' });
+    }
+    const company = await Company.findById(req.params.id);
+    if (!company) {
+      return res.status(404).json({ message: 'Company not found' });
+    }
+    res.json({ company });
   } catch (err) {
     next(err);
   }
@@ -84,9 +175,10 @@ router.put('/:id', async (req, res, next) => {
       return res.status(403).json({ message: 'Access denied for this company' });
     }
 
+    const { _id: _ignoreId, ...safeUpdate } = req.body;
     const updated = await Company.findByIdAndUpdate(
       req.params.id,
-      { $set: req.body },
+      { $set: safeUpdate },
       { new: true, runValidators: true }
     );
     if (!updated) {

@@ -155,6 +155,7 @@ export default function App() {
             {/* Company & Profile */}
             <Route path="company" element={<CompaniesPage />} />
             <Route path="companies" element={<CompaniesPage />} />
+            <Route path="companies/:id" element={<CompaniesPage />} />
             <Route path="profile" element={<ProfilePage />} />
           </Route>
 
