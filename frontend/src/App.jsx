@@ -111,7 +111,6 @@ export default function App() {
             <Route path="shops/:id/edit" element={<AddShopPage />} />
             <Route path="clients/:id/edit" element={<AddShopPage />} />
             <Route path="shops/ledger" element={<ShopLedgerPage />} />
-            <Route path="clients/ledger" element={<ShopLedgerPage />} />
 
             {/* Masters */}
             <Route path="masters" element={<MastersPage />} />

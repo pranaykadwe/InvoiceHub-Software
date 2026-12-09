@@ -81,7 +81,6 @@ const SIDEBAR_ITEMS = [
     children: [
       { label: 'All Shops', to: '/clients', matchExact: ['/clients', '/shops'] },
       { label: 'Add Shop', to: '/clients/new', matchExact: ['/clients/new', '/shops/new'] },
-      { label: 'Shop Ledger', to: '/shops/ledger', matchExact: ['/shops/ledger', '/clients/ledger'] },
     ],
   },
   {
