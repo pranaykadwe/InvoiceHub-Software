@@ -794,7 +794,7 @@ router.get('/settle', async (req, res, next) => {
     if (salesmanId) query.salesmanId = salesmanId;
 
     const rawBills = await Invoice.find(query)
-      .populate('shopId', 'name gstin phone creditLimit currentBalance')
+      .populate('shopId', 'name gstin phone isTrusted creditLimit currentBalance')
       .populate('beatId', 'name areaCode')
       .populate('salesmanId', 'name employeeCode')
       .sort({ invoiceDate: -1, createdAt: -1 });
@@ -860,7 +860,7 @@ router.post('/settle', async (req, res, next) => {
     const invoiceIds = settlements.map((s) => s.invoiceId);
     const invoices = await Invoice.find({ _id: { $in: invoiceIds }, companyId }).populate(
       'shopId',
-      'name creditLimit'
+      'name isTrusted creditLimit'
     );
     const invoiceMap = new Map(invoices.map((inv) => [inv._id.toString(), inv]));
 
@@ -880,9 +880,13 @@ router.post('/settle', async (req, res, next) => {
         });
       }
       const remainingCredit = Math.max(0, round2(inv.balanceDue - paidNow));
-      if (remainingCredit > 0 && inv.shopId && Number(inv.shopId.creditLimit) === 0) {
+      if (
+        remainingCredit > 0 &&
+        inv.shopId &&
+        (inv.shopId.isTrusted === false || Number(inv.shopId.creditLimit) === 0)
+      ) {
         return res.status(400).json({
-          message: `${inv.shopId.name} has ₹0 credit limit (trusted shops only for credit).`,
+          message: `${inv.shopId.name} is not marked trusted for credit.`,
         });
       }
     }
