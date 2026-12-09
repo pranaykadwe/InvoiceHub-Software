@@ -553,20 +553,32 @@ export default function AppLayout() {
                       type="button"
                       onClick={() => {
                         setProfileMenuOpen(false);
-                        navigate('/companies');
+                        navigate('/profile');
                       }}
                       className="flex w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
                     >
                       <User className="h-4 w-4 text-slate-400" />
-                      Company &amp; Profile
+                      My Profile
                     </button>
                     <button
                       type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        setCompanyDropdownOpen(true);
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                    >
+                      <Building2 className="h-4 w-4 text-slate-400" />
+                      Switch Company
+                    </button>
+                    <div className="my-1 border-t border-slate-100" />
+                    <button
+                      type="button"
                       onClick={handleLogout}
-                      className="flex w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-sm font-medium text-[#8B1D24] hover:bg-rose-50"
+                      className="flex w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-sm font-medium text-red-600 hover:bg-red-50/70"
                     >
                       <LogOut className="h-4 w-4" />
-                      Logout
+                      Sign out
                     </button>
                   </div>
                 )}

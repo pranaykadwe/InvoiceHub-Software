@@ -23,6 +23,7 @@ import StockReceivedSummaryPage from './pages/StockReceivedSummaryPage';
 import AnalyticsOverviewPage from './pages/AnalyticsOverviewPage';
 import GstSummaryPage from './pages/GstSummaryPage';
 import CompaniesPage from './pages/CompaniesPage';
+import ProfilePage from './pages/ProfilePage';
 
 function ProtectedRoute({ children }) {
   const { user, loading } = useAuth();
@@ -141,9 +142,10 @@ export default function App() {
             <Route path="analytics/gst" element={<GstSummaryPage />} />
             <Route path="gst-summary" element={<Navigate to="/analytics/gst-summary" replace />} />
 
-            {/* Company */}
+            {/* Company & Profile */}
             <Route path="company" element={<CompaniesPage />} />
             <Route path="companies" element={<CompaniesPage />} />
+            <Route path="profile" element={<ProfilePage />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
