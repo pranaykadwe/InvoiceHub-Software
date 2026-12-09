@@ -752,7 +752,7 @@ router.get('/settle-bills', async (req, res, next) => {
     if (salesmanId) query.salesmanId = salesmanId;
 
     const bills = await Invoice.find(query)
-      .populate('shopId', 'name gstin phone currentBalance')
+      .populate('shopId', 'name gstin phone creditLimit currentBalance')
       .populate('beatId', 'name code')
       .populate('salesmanId', 'name code')
       .sort({ invoiceDate: -1, createdAt: -1 });
@@ -765,6 +765,195 @@ router.get('/settle-bills', async (req, res, next) => {
         billCount: bills.length,
         totalOpenBalance,
       },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// GET /api/daily-reports/settle & /api/reports/settle
+router.get('/settle', async (req, res, next) => {
+  try {
+    const companyId = req.companyId;
+    const { date, beatId, salesmanId } = req.query;
+
+    const query = {
+      companyId,
+      status: { $nin: ['CANCELLED', 'DRAFT'] },
+    };
+
+    if (date) {
+      const target = new Date(date);
+      const start = new Date(target);
+      start.setHours(0, 0, 0, 0);
+      const end = new Date(target);
+      end.setHours(23, 59, 59, 999);
+      query.invoiceDate = { $gte: start, $lte: end };
+    }
+    if (beatId) query.beatId = beatId;
+    if (salesmanId) query.salesmanId = salesmanId;
+
+    const rawBills = await Invoice.find(query)
+      .populate('shopId', 'name gstin phone creditLimit currentBalance')
+      .populate('beatId', 'name areaCode')
+      .populate('salesmanId', 'name employeeCode')
+      .sort({ invoiceDate: -1, createdAt: -1 });
+
+    const billIds = rawBills.map((b) => b._id);
+    const payments = billIds.length
+      ? await Payment.find({ companyId, invoiceId: { $in: billIds } }).select('invoiceId amount mode')
+      : [];
+
+    const payMap = new Map();
+    for (const p of payments) {
+      const key = p.invoiceId.toString();
+      const cur = payMap.get(key) || { cash: 0, cheque: 0, online: 0 };
+      if (p.mode === 'Cash') cur.cash = round2(cur.cash + p.amount);
+      else if (p.mode === 'Cheque') cur.cheque = round2(cur.cheque + p.amount);
+      else cur.online = round2(cur.online + p.amount);
+      payMap.set(key, cur);
+    }
+
+    let unsettledCount = 0;
+    let settledCount = 0;
+    let totalOpenBalance = 0;
+
+    const bills = rawBills.map((b) => {
+      const obj = b.toObject();
+      const pay = payMap.get(b._id.toString()) || { cash: 0, cheque: 0, online: 0 };
+      const isSettled = obj.balanceDue <= 0 || obj.status === 'PAID' || Boolean(obj.settledAt);
+      if (isSettled) settledCount += 1;
+      else unsettledCount += 1;
+      totalOpenBalance = round2(totalOpenBalance + Number(obj.balanceDue || 0));
+      return {
+        ...obj,
+        cashPaid: pay.cash,
+        chequePaid: pay.cheque,
+        onlinePaid: pay.online,
+        isSettled,
+      };
+    });
+
+    res.json({
+      bills,
+      summary: {
+        billCount: bills.length,
+        unsettledCount,
+        settledCount,
+        totalOpenBalance,
+      },
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/daily-reports/settle & /api/reports/settle
+router.post('/settle', async (req, res, next) => {
+  try {
+    const companyId = req.companyId;
+    const { paymentDate, settlements } = req.body;
+    if (!Array.isArray(settlements) || settlements.length === 0) {
+      return res.status(400).json({ message: 'At least one bill settlement is required' });
+    }
+
+    const invoiceIds = settlements.map((s) => s.invoiceId);
+    const invoices = await Invoice.find({ _id: { $in: invoiceIds }, companyId }).populate(
+      'shopId',
+      'name creditLimit'
+    );
+    const invoiceMap = new Map(invoices.map((inv) => [inv._id.toString(), inv]));
+
+    // Validate rows before mutating DB
+    for (const row of settlements) {
+      const inv = invoiceMap.get(String(row.invoiceId));
+      if (!inv) {
+        return res.status(404).json({ message: `Invoice not found: ${row.invoiceId}` });
+      }
+      const cash = Math.max(0, round2(Number(row.cash || 0)));
+      const cheque = Math.max(0, round2(Number(row.cheque || 0)));
+      const online = Math.max(0, round2(Number(row.online || 0)));
+      const paidNow = round2(cash + cheque + online);
+      if (paidNow > round2(inv.balanceDue + 0.01)) {
+        return res.status(400).json({
+          message: `Collection (₹${paidNow}) exceeds remaining due (₹${inv.balanceDue}) on ${inv.invoiceNumber}`,
+        });
+      }
+      const remainingCredit = Math.max(0, round2(inv.balanceDue - paidNow));
+      if (remainingCredit > 0 && inv.shopId && Number(inv.shopId.creditLimit) === 0) {
+        return res.status(400).json({
+          message: `${inv.shopId.name} has ₹0 credit limit (trusted shops only for credit).`,
+        });
+      }
+    }
+
+    let payCount = await Payment.countDocuments({ companyId });
+    const receipts = [];
+    let settledCount = 0;
+    let totalCollected = 0;
+    let totalCredit = 0;
+    const settleDateObj = paymentDate ? new Date(paymentDate) : new Date();
+
+    for (const row of settlements) {
+      const inv = invoiceMap.get(String(row.invoiceId));
+      const cash = Math.max(0, round2(Number(row.cash || 0)));
+      const cheque = Math.max(0, round2(Number(row.cheque || 0)));
+      const online = Math.max(0, round2(Number(row.online || 0)));
+      const paidNow = round2(cash + cheque + online);
+
+      const modeEntries = [
+        { mode: 'Cash', amount: cash },
+        { mode: 'Cheque', amount: cheque },
+        { mode: 'UPI', amount: online },
+      ].filter((m) => m.amount > 0);
+
+      for (const m of modeEntries) {
+        payCount += 1;
+        const receiptNumber = `RCP-${String(1000 + payCount).padStart(4, '0')}`;
+        const payment = await Payment.create({
+          companyId,
+          receiptNumber,
+          paymentDate: settleDateObj,
+          shopId: inv.shopId?._id || inv.shopId,
+          invoiceId: inv._id,
+          amount: m.amount,
+          mode: m.mode,
+          notes: `Settled ${inv.invoiceNumber}`,
+          recordedBy: req.user._id,
+        });
+        receipts.push(payment.receiptNumber);
+      }
+
+      if (paidNow > 0) {
+        await Shop.updateOne(
+          { _id: inv.shopId?._id || inv.shopId, companyId },
+          { $inc: { currentBalance: -paidNow } }
+        );
+      }
+
+      const newAmountPaid = round2(inv.amountPaid + paidNow);
+      const newBalanceDue = Math.max(0, round2(inv.grandTotal - newAmountPaid));
+      let newStatus = inv.status;
+      if (newBalanceDue <= 0) newStatus = 'PAID';
+      else if (newAmountPaid > 0) newStatus = 'PARTIAL';
+
+      inv.amountPaid = newAmountPaid;
+      inv.balanceDue = newBalanceDue;
+      inv.status = newStatus;
+      inv.settledAt = new Date();
+      await inv.save();
+
+      settledCount += 1;
+      totalCollected = round2(totalCollected + paidNow);
+      totalCredit = round2(totalCredit + newBalanceDue);
+    }
+
+    res.json({
+      message: `Settled ${settledCount} bill${settledCount === 1 ? '' : 's'}`,
+      settledCount,
+      totalCollected,
+      totalCredit,
+      receipts,
     });
   } catch (err) {
     next(err);

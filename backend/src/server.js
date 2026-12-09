@@ -105,6 +105,7 @@ app.use('/api/masters', masterRoutes);
 app.use('/api/stock', stockRoutes);
 app.use('/api/stock-inward', stockInwardRoutes);
 app.use('/api/reports', reportRoutes);
+app.use('/api/daily-reports', reportRoutes);
 app.use('/api/notifications', notificationRoutes);
 
 app.use((err, req, res, next) => {

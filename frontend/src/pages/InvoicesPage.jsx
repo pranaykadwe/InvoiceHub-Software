@@ -1,5 +1,5 @@
 import { useState, useEffect, useCallback, useMemo, useRef } from 'react';
-import { Link, useNavigate, useSearchParams } from 'react-router-dom';
+import { Link, useNavigate, useSearchParams, useParams } from 'react-router-dom';
 import {
   ChevronRight,
   ChevronDown,
@@ -84,6 +84,7 @@ const getPaymentBadgeLabel = (inv) => {
 export default function InvoicesPage() {
   const { activeCompany } = useAuth();
   const navigate = useNavigate();
+  const { id: routeInvoiceId } = useParams();
   const [searchParams] = useSearchParams();
 
   const [invoices, setInvoices] = useState([]);
@@ -386,6 +387,12 @@ export default function InvoicesPage() {
       console.error(err);
     }
   };
+
+  useEffect(() => {
+    if (routeInvoiceId) {
+      openPrintForIds([routeInvoiceId]);
+    }
+  }, [routeInvoiceId]);
 
   const handlePrintTodaysBills = () => {
     const todayStr = toInputDate();

@@ -85,6 +85,7 @@ export default function App() {
             {/* Invoices */}
             <Route path="invoices" element={<InvoicesPage />} />
             <Route path="invoices/new" element={<NewInvoicePage />} />
+            <Route path="invoices/:id" element={<InvoicesPage />} />
 
             {/* Sales Orders */}
             <Route path="sales-orders" element={<SalesOrdersPage />} />
