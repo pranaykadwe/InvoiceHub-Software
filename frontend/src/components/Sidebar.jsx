@@ -131,7 +131,7 @@ const SIDEBAR_ITEMS = [
     icon: BarChart3,
     matchPrefixes: ['/analytics', '/gst-summary'],
     children: [
-      { label: 'Sales Analytics', to: '/analytics', matchExact: ['/analytics', '/analytics/overview'] },
+      { label: 'Overview', to: '/analytics', matchExact: ['/analytics', '/analytics/overview'] },
       { label: 'GST Summary', to: '/analytics/gst', matchExact: ['/analytics/gst', '/analytics/gst-summary', '/gst-summary'] },
     ],
   },
