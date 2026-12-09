@@ -1084,7 +1084,7 @@ export default function InvoicesPage() {
                       <td className="px-3 py-3">
                         <button
                           type="button"
-                          onClick={() => openPrintForIds([inv._id])}
+                          onClick={() => navigate(`/invoices/${inv._id}`)}
                           className="font-semibold text-sky-800 hover:text-[#8B1D24] hover:underline"
                         >
                           {inv.invoiceNumber}

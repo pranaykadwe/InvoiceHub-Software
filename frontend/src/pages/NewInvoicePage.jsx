@@ -1,6 +1,6 @@
 import { useState, useEffect, useMemo, useRef, useCallback } from 'react';
 import { createPortal } from 'react-dom';
-import { Link, useNavigate } from 'react-router-dom';
+import { Link, useNavigate, useParams, useSearchParams } from 'react-router-dom';
 import {
   ChevronRight,
   X,
@@ -41,6 +41,10 @@ const defaultDueDate = () => {
 export default function NewInvoicePage() {
   const { activeCompany, refreshCompanies } = useAuth();
   const navigate = useNavigate();
+  const { id: editInvoiceId } = useParams();
+  const [searchParams] = useSearchParams();
+  const duplicateId = searchParams.get('duplicate');
+  const [editingInvoiceNumber, setEditingInvoiceNumber] = useState('');
 
   const [shops, setShops] = useState([]);
   const [products, setProducts] = useState([]);
@@ -129,6 +133,71 @@ export default function NewInvoicePage() {
   useEffect(() => {
     loadMasters();
   }, [loadMasters]);
+
+  // Pre-fill when editing (/invoices/:id/edit) or repeating (/invoices/new?duplicate=:id)
+  useEffect(() => {
+    const sourceId = editInvoiceId || duplicateId;
+    if (!sourceId) return;
+    let active = true;
+    const prefillFromInvoice = async () => {
+      try {
+        const params = activeCompany?._id ? { _company: activeCompany._id } : undefined;
+        const { data } = await api.get(`/invoices/${sourceId}`, { params });
+        const inv = data?.invoice;
+        if (!active || !inv) return;
+
+        if (editInvoiceId) {
+          setEditingInvoiceNumber(inv.invoiceNumber || '');
+          if (inv.invoiceDate) setInvoiceDate(toInputDate(inv.invoiceDate));
+          if (inv.dueDate) setDueDate(toInputDate(inv.dueDate));
+        }
+
+        const resolvedShopId = inv.shopId?._id || inv.shopId || '';
+        setShopId(resolvedShopId);
+        setShopSearch(inv.shopId?.name || inv.shopName || '');
+        if (inv.principalId?._id || inv.principalId) {
+          setPrincipalId(inv.principalId?._id || inv.principalId);
+        }
+        setSalesmanId(inv.salesmanId?._id || inv.salesmanId || '');
+        setBeatId(inv.beatId?._id || inv.beatId || '');
+        setVehicleId(inv.vehicleId?._id || inv.vehicleId || '');
+        setTransportMode(inv.transportMode || '');
+        setEwayBillNo(inv.ewayBillNo || '');
+        setInvoiceDiscountType(inv.invoiceDiscountType || 'NONE');
+        setInvoiceDiscountValue(
+          inv.invoiceDiscountValue ? String(inv.invoiceDiscountValue) : ''
+        );
+
+        if (Array.isArray(inv.items) && inv.items.length > 0) {
+          setItems(
+            inv.items.map((it) => {
+              const upc = Math.max(1, Number(it.unitsPerCase || 1));
+              const totalBilledPcs =
+                Number(it.cases || 0) * upc + Number(it.looseUnits || 0);
+              return {
+                productId: it.productId?._id || it.productId,
+                productQuery: it.sku ? `${it.sku} — ${it.productName}` : it.productName,
+                unitsPerCase: upc,
+                mrp: it.mrp ?? '',
+                cases: String(Math.floor(totalBilledPcs / upc)),
+                looseUnits: totalBilledPcs > 0 ? String(totalBilledPcs) : '',
+                freeUnits: it.freeUnits ? String(it.freeUnits) : '',
+                rate: it.rate ?? '',
+                discountAmount: it.discountAmount ? String(it.discountAmount) : '',
+                gstRate: it.gstRate ?? '',
+              };
+            })
+          );
+        }
+      } catch (err) {
+        console.error(err);
+      }
+    };
+    prefillFromInvoice();
+    return () => {
+      active = false;
+    };
+  }, [editInvoiceId, duplicateId, activeCompany?._id]);
 
   const updateProductDropdownRect = useCallback((idx) => {
     const el = productRefs.current[idx];
@@ -446,7 +515,7 @@ export default function NewInvoicePage() {
 
       setSubmitting(true);
       try {
-        const { data } = await api.post('/invoices', {
+        const payload = {
           shopId,
           invoiceDate,
           dueDate,
@@ -476,7 +545,16 @@ export default function NewInvoicePage() {
               gstRate: r.gstRate !== '' ? Number(r.gstRate) : undefined,
             };
           }),
-        });
+        };
+
+        if (editInvoiceId) {
+          await api.put(`/invoices/${editInvoiceId}`, payload);
+          await refreshCompanies();
+          navigate(`/invoices/${editInvoiceId}`);
+          return;
+        }
+
+        const { data } = await api.post('/invoices', payload);
 
         await Promise.all([refreshCompanies(), loadMasters()]);
         setToast(`Saved ${data.invoice.invoiceNumber} (${formatINR(data.invoice.grandTotal)})`);
@@ -506,6 +584,9 @@ export default function NewInvoicePage() {
       invoiceDiscountValue,
       refreshCompanies,
       loadMasters,
+      editInvoiceId,
+      navigate,
+      productMap,
     ]
   );
 
@@ -524,9 +605,11 @@ export default function NewInvoicePage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [submitInvoice, submitting]);
 
-  const nextInvoicePreview = `${activeCompany?.invoicePrefix || 'INV'}-${String(
-    activeCompany?.nextInvoiceSeq || 1001
-  ).padStart(4, '0')}`;
+  const nextInvoicePreview = editingInvoiceNumber
+    ? editingInvoiceNumber
+    : `${activeCompany?.invoicePrefix || 'INV'}-${String(
+        activeCompany?.nextInvoiceSeq || 1001
+      ).padStart(4, '0')}`;
 
   const activePrincipalObj = principals.find((p) => p._id === principalId);
 
@@ -540,10 +623,12 @@ export default function NewInvoicePage() {
               Invoices
             </Link>
             <ChevronRight className="w-3.5 h-3.5 text-slate-400" />
-            <span className="text-slate-700 font-medium">New Invoice</span>
+            <span className="text-slate-700 font-medium">
+              {editInvoiceId ? `Edit ${editingInvoiceNumber || 'Invoice'}` : 'New Invoice'}
+            </span>
           </nav>
           <h1 className="text-2xl sm:text-[30px] font-bold tracking-tight text-slate-900 leading-tight">
-            New Invoice
+            {editInvoiceId ? `Edit Invoice ${editingInvoiceNumber}` : 'New Invoice'}
           </h1>
           <p className="text-xs sm:text-sm text-slate-500 mt-1">
             Type a product code, Enter, quantities, Enter for the next line. Ctrl+S saves, Ctrl+P saves and prints.

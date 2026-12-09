@@ -6,11 +6,13 @@ import { getJwtSecret } from '../utils/jwtSecret.js';
 export const authenticate = async (req, res, next) => {
   try {
     const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    const queryToken = req.query?.token ? String(req.query.token) : '';
+    const token =
+      authHeader && authHeader.startsWith('Bearer ') ? authHeader.split(' ')[1] : queryToken;
+
+    if (!token) {
       return res.status(401).json({ message: 'Authentication required' });
     }
-
-    const token = authHeader.split(' ')[1];
     const decoded = jwt.verify(token, getJwtSecret());
 
     const user = await User.findById(decoded.userId).select('-password');

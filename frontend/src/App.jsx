@@ -6,6 +6,7 @@ import RegisterPage from './pages/RegisterPage';
 import DashboardPage from './pages/DashboardPage';
 import InvoicesPage from './pages/InvoicesPage';
 import NewInvoicePage from './pages/NewInvoicePage';
+import InvoiceDetailPage from './pages/InvoiceDetailPage';
 import SalesOrdersPage from './pages/SalesOrdersPage';
 import DailySalesBillsPage from './pages/DailySalesBillsPage';
 import SaleSummaryPage from './pages/SaleSummaryPage';
@@ -90,7 +91,8 @@ export default function App() {
             {/* Invoices */}
             <Route path="invoices" element={<InvoicesPage />} />
             <Route path="invoices/new" element={<NewInvoicePage />} />
-            <Route path="invoices/:id" element={<InvoicesPage />} />
+            <Route path="invoices/:id/edit" element={<NewInvoicePage />} />
+            <Route path="invoices/:id" element={<InvoiceDetailPage />} />
 
             {/* Sales Orders */}
             <Route path="sales-orders" element={<SalesOrdersPage />} />

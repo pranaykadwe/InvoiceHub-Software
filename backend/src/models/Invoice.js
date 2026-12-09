@@ -82,6 +82,16 @@ const invoiceSchema = new mongoose.Schema(
       default: 'UNPAID',
     },
     notes: { type: String, default: '' },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    creatorName: { type: String, default: '' },
+    activities: [
+      {
+        action: { type: String, required: true },
+        actorName: { type: String, default: '' },
+        note: { type: String, default: '' },
+        timestamp: { type: Date, default: Date.now },
+      },
+    ],
   },
   { timestamps: true }
 );

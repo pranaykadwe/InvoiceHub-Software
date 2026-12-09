@@ -27,6 +27,8 @@ export const createInvoiceAtomic = async ({
   invoiceDiscountType = 'NONE',
   invoiceDiscountValue = 0,
   notes = '',
+  createdBy = null,
+  creatorName = '',
 }) => {
   if (!rawItems || !Array.isArray(rawItems) || rawItems.length === 0) {
     const err = new Error('At least one line item is required');
@@ -151,6 +153,16 @@ export const createInvoiceAtomic = async ({
       balanceDue: round2(computed.grandTotal),
       status: 'UNPAID',
       notes,
+      createdBy,
+      creatorName: creatorName || 'Admin',
+      activities: [
+        {
+          action: 'Invoice created',
+          actorName: creatorName || 'Admin',
+          note: `Generated ${invoiceNumber}`,
+          timestamp: new Date(),
+        },
+      ],
     });
 
     // Increment Shop currentBalance
