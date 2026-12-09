@@ -101,11 +101,99 @@ router.get('/:id', async (req, res, next) => {
     if (!allowedIds.has(req.params.id)) {
       return res.status(403).json({ message: 'Access denied for this company' });
     }
-    const company = await Company.findById(req.params.id);
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid company ID' });
+    }
+    const compId = new mongoose.Types.ObjectId(req.params.id);
+
+    const [company, invoicesCount, shopsCount, productsCount, users] = await Promise.all([
+      Company.findById(compId),
+      Invoice.countDocuments({ companyId: compId, status: { $ne: 'CANCELLED' } }),
+      Shop.countDocuments({ companyId: compId, isActive: { $ne: false } }),
+      Product.countDocuments({ companyId: compId, isActive: { $ne: false } }),
+      User.find({ $or: [{ companyId: compId }, { companies: compId }] })
+        .select('name email role isActive')
+        .sort({ name: 1 }),
+    ]);
+
     if (!company) {
       return res.status(404).json({ message: 'Company not found' });
     }
-    res.json({ company });
+
+    res.json({
+      company: {
+        ...company.toObject(),
+        invoicesCount,
+        shopsCount,
+        productsCount,
+        usersCount: users.length || 1,
+      },
+      users,
+    });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// POST /api/companies/:id/users — assign existing or create user for company
+router.post('/:id/users', async (req, res, next) => {
+  try {
+    const allowedIds = new Set([
+      req.user.companyId?.toString(),
+      ...(req.user.companies || []).map((c) => c.toString()),
+    ]);
+    if (!allowedIds.has(req.params.id)) {
+      return res.status(403).json({ message: 'Access denied for this company' });
+    }
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid company ID' });
+    }
+    const compId = new mongoose.Types.ObjectId(req.params.id);
+    const { name, email, role = 'staff', password } = req.body;
+    if (!email || !String(email).trim()) {
+      return res.status(400).json({ message: 'Email is required' });
+    }
+
+    const normalizedEmail = String(email).trim().toLowerCase();
+    const validRole = ['admin', 'manager', 'accountant', 'staff', 'salesman'].includes(
+      String(role).toLowerCase()
+    )
+      ? String(role).toLowerCase()
+      : 'staff';
+
+    let user = await User.findOne({ email: normalizedEmail });
+    if (user) {
+      await User.updateOne(
+        { _id: user._id },
+        { $addToSet: { companies: compId }, $set: { role: validRole } }
+      );
+      user = await User.findById(user._id).select('name email role isActive');
+      return res.status(200).json({ user, assigned: true });
+    }
+
+    if (!name || !String(name).trim()) {
+      return res.status(400).json({ message: 'Name is required for a new user' });
+    }
+
+    user = await User.create({
+      name: String(name).trim(),
+      email: normalizedEmail,
+      password: password && password.length >= 6 ? password : 'password123',
+      role: validRole,
+      companyId: compId,
+      companies: [compId],
+    });
+
+    res.status(201).json({
+      user: {
+        _id: user._id,
+        name: user.name,
+        email: user.email,
+        role: user.role,
+        isActive: user.isActive,
+      },
+      assigned: false,
+    });
   } catch (err) {
     next(err);
   }

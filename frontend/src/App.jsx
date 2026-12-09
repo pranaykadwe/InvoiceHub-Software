@@ -26,6 +26,7 @@ import StockReceivedSummaryPage from './pages/StockReceivedSummaryPage';
 import AnalyticsOverviewPage from './pages/AnalyticsOverviewPage';
 import GstSummaryPage from './pages/GstSummaryPage';
 import CompaniesPage from './pages/CompaniesPage';
+import CompanySettingsPage from './pages/CompanySettingsPage';
 import ProfilePage from './pages/ProfilePage';
 
 function ProtectedRoute({ children }) {
@@ -155,7 +156,7 @@ export default function App() {
             {/* Company & Profile */}
             <Route path="company" element={<CompaniesPage />} />
             <Route path="companies" element={<CompaniesPage />} />
-            <Route path="companies/:id" element={<CompaniesPage />} />
+            <Route path="companies/:id" element={<CompanySettingsPage />} />
             <Route path="profile" element={<ProfilePage />} />
           </Route>
 
