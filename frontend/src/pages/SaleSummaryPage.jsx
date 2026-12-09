@@ -1,159 +1,326 @@
-import { useState, useEffect, useCallback } from 'react';
-import { Printer, Download, Truck, Award, Package } from 'lucide-react';
+import { useState, useEffect, useCallback, useMemo } from 'react';
+import { Link, useLocation } from 'react-router-dom';
+import { ChevronRight, Download, Printer } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
-import { downloadCSV, formatINR, toInputDate } from '../utils/formatters';
+import { downloadCSV, formatINR } from '../utils/formatters';
+
+const toLocalYMD = (dateObj = new Date()) => {
+  const y = dateObj.getFullYear();
+  const m = String(dateObj.getMonth() + 1).padStart(2, '0');
+  const d = String(dateObj.getDate()).padStart(2, '0');
+  return `${y}-${m}-${d}`;
+};
+
+const formatDDMMYYYY = (dateInput) => {
+  if (!dateInput) return '—';
+  if (typeof dateInput === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(dateInput)) {
+    const [y, m, d] = dateInput.split('-');
+    return `${d}-${m}-${y}`;
+  }
+  const d = new Date(dateInput);
+  if (Number.isNaN(d.getTime())) return '—';
+  const dd = String(d.getDate()).padStart(2, '0');
+  const mm = String(d.getMonth() + 1).padStart(2, '0');
+  const yyyy = d.getFullYear();
+  return `${dd}-${mm}-${yyyy}`;
+};
+
+const formatAmt = (val) =>
+  new Intl.NumberFormat('en-IN', {
+    minimumFractionDigits: 2,
+    maximumFractionDigits: 2,
+  }).format(Number(val || 0));
+
+const SUB_TABS = [
+  {
+    label: 'Daily Sales Bills',
+    to: '/daily-reports/sales',
+    matchPaths: ['/daily-reports/sales', '/daily-reports/sales-bills'],
+  },
+  {
+    label: 'Sale Summary',
+    to: '/daily-reports/summary',
+    matchPaths: ['/daily-reports/summary', '/daily-reports/sale-summary'],
+  },
+  {
+    label: 'Settle Bills',
+    to: '/daily-reports/settle',
+    matchPaths: ['/daily-reports/settle', '/daily-reports/settle-bills'],
+  },
+];
 
 export default function SaleSummaryPage() {
   const { activeCompany } = useAuth();
+  const location = useLocation();
 
-  const [startDate, setStartDate] = useState(toInputDate());
-  const [endDate, setEndDate] = useState(toInputDate());
+  const [fromDate, setFromDate] = useState(() => toLocalYMD());
+  const [toDate, setToDate] = useState(() => toLocalYMD());
+  const [principalId, setPrincipalId] = useState('');
   const [beatId, setBeatId] = useState('');
   const [salesmanId, setSalesmanId] = useState('');
   const [vehicleId, setVehicleId] = useState('');
-  const [activeView, setActiveView] = useState('product'); // 'product' | 'brand'
 
+  const [principals, setPrincipals] = useState([]);
   const [beats, setBeats] = useState([]);
   const [salesmen, setSalesmen] = useState([]);
   const [vehicles, setVehicles] = useState([]);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
 
-  const loadSummary = useCallback(async () => {
-    setLoading(true);
+  const loadMasters = useCallback(async () => {
     try {
-      const [sumRes, beatRes, smRes, vehRes] = await Promise.all([
-        api.get('/reports/sale-summary', {
-          params: {
-            startDate: startDate || undefined,
-            endDate: endDate || undefined,
-            beatId: beatId || undefined,
-            salesmanId: salesmanId || undefined,
-            vehicleId: vehicleId || undefined,
-          },
-        }),
+      const [prRes, beatRes, smRes, vehRes] = await Promise.all([
+        api.get('/masters/principals'),
         api.get('/masters/beats'),
         api.get('/masters/salesmen'),
         api.get('/masters/vehicles'),
       ]);
-      setData(sumRes.data);
+      setPrincipals(prRes.data.items || []);
       setBeats(beatRes.data.items || []);
       setSalesmen(smRes.data.items || []);
       setVehicles(vehRes.data.items || []);
     } catch (err) {
       console.error(err);
+    }
+  }, [activeCompany?._id]);
+
+  const loadSummary = useCallback(async () => {
+    setLoading(true);
+    try {
+      const { data: resData } = await api.get('/reports/sale-summary', {
+        params: {
+          startDate: fromDate || undefined,
+          endDate: toDate || undefined,
+          principalId: principalId || undefined,
+          beatId: beatId || undefined,
+          salesmanId: salesmanId || undefined,
+          vehicleId: vehicleId || undefined,
+        },
+      });
+      setData(resData);
+    } catch (err) {
+      console.error(err);
     } finally {
       setLoading(false);
     }
-  }, [startDate, endDate, beatId, salesmanId, vehicleId, activeCompany?._id]);
+  }, [fromDate, toDate, principalId, beatId, salesmanId, vehicleId, activeCompany?._id]);
+
+  useEffect(() => {
+    loadMasters();
+  }, [loadMasters]);
 
   useEffect(() => {
     loadSummary();
   }, [loadSummary]);
 
-  const totals = data?.totals || {};
-  const productSummary = data?.productSummary || [];
-  const brandSummary = data?.brandSummary || [];
-
-  const handleExportCSV = () => {
-    if (activeView === 'product') {
-      downloadCSV(
-        `Sale-Summary-Products-${startDate}-to-${endDate}.csv`,
-        ['Product', 'SKU', 'HSN', 'Brand', 'Cases', 'Loose Units', 'Total Units', 'Gross Sales', 'Discount', 'Taxable Value', 'CGST', 'SGST', 'IGST', 'Net Sales'],
-        productSummary.map((r) => [
-          r.productName,
-          r.sku,
-          r.hsnCode,
-          r.brandName,
-          r.cases,
-          r.looseUnits,
-          r.totalUnits,
-          r.grossSales,
-          r.discount,
-          r.taxableValue,
-          r.cgst,
-          r.sgst,
-          r.igst,
-          r.netSalesValue,
-        ])
-      );
-    } else {
-      downloadCSV(
-        `Sale-Summary-Brands-${startDate}-to-${endDate}.csv`,
-        ['Brand / Principal', 'Total Units', 'Gross Sales', 'Discount', 'Taxable Value', 'Total Tax', 'Net Sales'],
-        brandSummary.map((r) => [
-          r.brandName,
-          r.totalUnits,
-          r.grossSales,
-          r.discount,
-          r.taxableValue,
-          r.taxAmount,
-          r.netSalesValue,
-        ])
-      );
-    }
+  const handleToday = () => {
+    const today = toLocalYMD();
+    setFromDate(today);
+    setToDate(today);
   };
 
+  const handleYesterday = () => {
+    const d = new Date();
+    d.setDate(d.getDate() - 1);
+    const yest = toLocalYMD(d);
+    setFromDate(yest);
+    setToDate(yest);
+  };
+
+  const productSummary = data?.productSummary || [];
+  const totals = data?.totals || {};
+
+  const computedTotals = useMemo(() => {
+    let billedPcs = 0;
+    let freePcs = 0;
+    let totalPcs = 0;
+    let tonnage = 0;
+    let cases = 0;
+    let loosePcs = 0;
+
+    for (const row of productSummary) {
+      const pcsPerCase = Math.max(1, Number(row.unitsPerCase || 1));
+      const rowBilled = Number(row.billedUnits ?? row.totalUnits ?? 0);
+      const rowFree = Number(row.freeUnits ?? 0);
+      const rowTotal = Number(row.totalUnits ?? rowBilled + rowFree);
+      billedPcs += rowBilled;
+      freePcs += rowFree;
+      totalPcs += rowTotal;
+      tonnage += Number(row.tonnage || 0);
+      cases += row.cases ?? Math.floor(rowTotal / pcsPerCase);
+      loosePcs += row.looseUnits ?? (rowTotal % pcsPerCase);
+    }
+
+    return {
+      billedPcs: totals.billedUnits ?? billedPcs,
+      freePcs: totals.freeUnits ?? freePcs,
+      totalPcs: totals.totalUnits ?? totalPcs,
+      tonnage: totals.tonnageTotal ?? tonnage,
+      cases: totals.totalCases ?? cases,
+      loosePcs: totals.totalLoosePcs ?? loosePcs,
+    };
+  }, [productSummary, totals]);
+
+  const istPeriodText = useMemo(() => {
+    return `${formatDDMMYYYY(fromDate)} 00:00:00 to ${formatDDMMYYYY(toDate)} 23:59:59 IST`;
+  }, [fromDate, toDate]);
+
+  const handleExportCSV = () => {
+    downloadCSV(
+      `Sale-Summary-${fromDate}-to-${toDate}.csv`,
+      ['Sr', 'Code', 'Description', 'Qty Pcs', 'Free Pcs', 'Tonnage', 'Cases-GB-Pcs', 'T.Qty Pcs', 'U/M', 'Pcs/Case', 'MRP'],
+      productSummary.map((r, idx) => {
+        const pcsPerCase = Math.max(1, Number(r.unitsPerCase || 1));
+        const billed = Number(r.billedUnits ?? r.totalUnits ?? 0);
+        const free = Number(r.freeUnits ?? 0);
+        const totalQty = Number(r.totalUnits ?? billed + free);
+        const c = r.cases ?? Math.floor(totalQty / pcsPerCase);
+        const l = r.looseUnits ?? (totalQty % pcsPerCase);
+        return [
+          `${idx + 1}.`,
+          r.sku || '',
+          r.productName,
+          billed,
+          free > 0 ? free : '',
+          Number(r.tonnage || 0).toFixed(3),
+          `${c}-0-${l}`,
+          totalQty,
+          (r.unit || 'Nos').toUpperCase(),
+          pcsPerCase,
+          Number(r.mrp || 0).toFixed(2),
+        ];
+      })
+    );
+  };
+
+  const saleForPeriod = Number(totals.taxableValue ?? 0);
+  const schemeAmount = Number(totals.schemeAmount ?? 0);
+  const discountTotal = Number(totals.totalDiscount ?? 0);
+  const gstAmount = Number(totals.totalTax ?? 0);
+  const roundOffTotal = Number(totals.roundOffTotal ?? 0);
+  const netSale = Number(totals.netSalesValue ?? 0);
+
   return (
-    <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-4 no-print">
+    <div className="mx-auto max-w-[1600px]">
+      {/* Breadcrumb & Header */}
+      <div className="mb-4 flex flex-wrap items-start justify-between gap-4 no-print">
         <div>
-          <h1 className="text-xl font-bold text-slate-900">Sale Summary & Dispatch Sheet</h1>
-          <p className="text-xs text-slate-500 mt-0.5">
-            Product-wise & Brand-wise sales value, GST tax breakdown, and Case/Loose dispatch quantities
+          <nav className="mb-1 flex items-center gap-1.5 text-xs text-slate-500">
+            <Link to="/daily-reports/sales" className="hover:text-slate-800">
+              Daily Reports
+            </Link>
+            <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+            <span className="font-medium text-slate-700">Sale Summary</span>
+          </nav>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-[30px]">
+            Sale Summary
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Product-wise totals across the bills — the van loading list, in pieces and cases.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        <div className="flex flex-wrap items-center gap-2.5">
           <button
             type="button"
             onClick={handleExportCSV}
-            className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-xs font-semibold text-slate-700"
+            disabled={productSummary.length === 0}
+            className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-50"
           >
-            <Download className="w-3.5 h-3.5" />
-            Export CSV
+            <Download className="h-4 w-4" />
+            CSV
           </button>
           <button
             type="button"
             onClick={() => window.print()}
-            className="inline-flex items-center gap-1.5 px-4 py-2 rounded-lg bg-[#7F1D2E] hover:bg-[#8C1D38] text-white text-xs font-semibold shadow-sm"
+            className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#8B1D24] px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#73161C]"
           >
-            <Printer className="w-3.5 h-3.5" />
-            Print Dispatch Summary
+            <Printer className="h-4 w-4" />
+            Print
           </button>
         </div>
       </div>
 
-      {/* Filters */}
-      <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4 no-print">
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3">
+      {/* Daily Reports Sub-Navigation Tabs */}
+      <div className="mb-4 flex flex-wrap gap-1 border-b border-slate-200 no-print">
+        {SUB_TABS.map((tab) => {
+          const isActive = tab.matchPaths.includes(location.pathname);
+          return (
+            <Link
+              key={tab.to}
+              to={tab.to}
+              className={`-mb-px inline-flex items-center gap-2 border-b-2 px-3 py-2.5 text-sm font-medium transition-colors ${
+                isActive
+                  ? 'border-[#8B1D24] text-[#8B1D24]'
+                  : 'border-transparent text-slate-500 hover:text-slate-800'
+              }`}
+            >
+              {tab.label}
+            </Link>
+          );
+        })}
+      </div>
+
+      {/* 6-Column Filter Card */}
+      <div className="mb-4 rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5 no-print">
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-6">
           <div>
-            <label className="block text-[11px] font-medium text-slate-500 mb-1">From Date</label>
+            <label htmlFor="ss-from" className="mb-1.5 block text-xs font-medium text-slate-700">
+              From
+            </label>
             <input
+              id="ss-from"
               type="date"
-              value={startDate}
-              onChange={(e) => setStartDate(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+              value={fromDate}
+              onChange={(e) => setFromDate(e.target.value)}
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#8B1D24] focus:outline-none"
             />
           </div>
+
           <div>
-            <label className="block text-[11px] font-medium text-slate-500 mb-1">To Date</label>
+            <label htmlFor="ss-to" className="mb-1.5 block text-xs font-medium text-slate-700">
+              To
+            </label>
             <input
+              id="ss-to"
               type="date"
-              value={endDate}
-              onChange={(e) => setEndDate(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+              value={toDate}
+              onChange={(e) => setToDate(e.target.value)}
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#8B1D24] focus:outline-none"
             />
           </div>
+
           <div>
-            <label className="block text-[11px] font-medium text-slate-500 mb-1">Beat</label>
+            <label htmlFor="ss-principal" className="mb-1.5 block text-xs font-medium text-slate-700">
+              Principal
+            </label>
             <select
+              id="ss-principal"
+              value={principalId}
+              onChange={(e) => setPrincipalId(e.target.value)}
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#8B1D24] focus:outline-none"
+            >
+              <option value="">All principals</option>
+              {principals.map((pr) => (
+                <option key={pr._id} value={pr._id}>
+                  {pr.name}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label htmlFor="ss-beat" className="mb-1.5 block text-xs font-medium text-slate-700">
+              Beat
+            </label>
+            <select
+              id="ss-beat"
               value={beatId}
               onChange={(e) => setBeatId(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#8B1D24] focus:outline-none"
             >
-              <option value="">All Beats</option>
+              <option value="">All</option>
               {beats.map((b) => (
                 <option key={b._id} value={b._id}>
                   {b.name}
@@ -161,29 +328,37 @@ export default function SaleSummaryPage() {
               ))}
             </select>
           </div>
+
           <div>
-            <label className="block text-[11px] font-medium text-slate-500 mb-1">Salesman</label>
+            <label htmlFor="ss-salesman" className="mb-1.5 block text-xs font-medium text-slate-700">
+              Salesman
+            </label>
             <select
+              id="ss-salesman"
               value={salesmanId}
               onChange={(e) => setSalesmanId(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#8B1D24] focus:outline-none"
             >
-              <option value="">All Salesmen</option>
+              <option value="">All</option>
               {salesmen.map((sm) => (
                 <option key={sm._id} value={sm._id}>
-                  {sm.name} {sm.employeeCode || sm.code ? `(${sm.employeeCode || sm.code})` : ''}
+                  {sm.name}
                 </option>
               ))}
             </select>
           </div>
+
           <div>
-            <label className="block text-[11px] font-medium text-slate-500 mb-1">Vehicle</label>
+            <label htmlFor="ss-vehicle" className="mb-1.5 block text-xs font-medium text-slate-700">
+              Vehicle
+            </label>
             <select
+              id="ss-vehicle"
               value={vehicleId}
               onChange={(e) => setVehicleId(e.target.value)}
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+              className="h-10 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-900 focus:border-[#8B1D24] focus:outline-none"
             >
-              <option value="">All Vehicles</option>
+              <option value="">All</option>
               {vehicles.map((v) => (
                 <option key={v._id} value={v._id}>
                   {v.vehicleNumber}
@@ -192,194 +367,178 @@ export default function SaleSummaryPage() {
             </select>
           </div>
         </div>
-      </div>
 
-      {/* Aggregated Financial & Tax Totals */}
-      <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3.5">
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4">
-          <p className="text-[11px] text-slate-500">Gross Sales</p>
-          <p className="text-base font-bold text-slate-900 mt-1 tabular-nums">
-            {formatINR(totals.grossSales || 0)}
-          </p>
-          <p className="text-[10px] text-slate-400 mt-0.5">{totals.billCount || 0} bills</p>
-        </div>
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4">
-          <p className="text-[11px] text-slate-500">Discount</p>
-          <p className="text-base font-bold text-slate-700 mt-1 tabular-nums">
-            {formatINR(totals.totalDiscount || 0)}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4">
-          <p className="text-[11px] text-slate-500">Taxable Value</p>
-          <p className="text-base font-bold text-slate-900 mt-1 tabular-nums">
-            {formatINR(totals.taxableValue || 0)}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4">
-          <p className="text-[11px] text-slate-500">CGST + SGST</p>
-          <p className="text-base font-bold text-slate-900 mt-1 tabular-nums">
-            {formatINR((totals.cgstTotal || 0) + (totals.sgstTotal || 0))}
-          </p>
-          <p className="text-[10px] text-slate-400 mt-0.5 tabular-nums">
-            C: {formatINR(totals.cgstTotal || 0)} · S: {formatINR(totals.sgstTotal || 0)}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4">
-          <p className="text-[11px] text-slate-500">IGST</p>
-          <p className="text-base font-bold text-slate-900 mt-1 tabular-nums">
-            {formatINR(totals.igstTotal || 0)}
-          </p>
-        </div>
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-4">
-          <p className="text-[11px] text-slate-500">Net Sales Value</p>
-          <p className="text-base font-bold text-[#7F1D2E] mt-1 tabular-nums">
-            {formatINR(totals.netSalesValue || 0)}
-          </p>
-          <p className="text-[10px] text-slate-400 mt-0.5">{totals.totalUnits || 0} units sold</p>
+        {/* Quick Date Bar */}
+        <div className="mt-3 flex flex-wrap items-center gap-2 text-xs text-slate-500">
+          <button
+            type="button"
+            onClick={handleToday}
+            className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 font-medium text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            Today
+          </button>
+          <button
+            type="button"
+            onClick={handleYesterday}
+            className="h-8 cursor-pointer rounded-lg border border-slate-200 bg-white px-3 font-medium text-slate-700 transition-colors hover:bg-slate-50"
+          >
+            Yesterday
+          </button>
+          <span className="ml-1 tabular-nums">{istPeriodText}</span>
         </div>
       </div>
 
-      {/* View Switcher */}
-      <div className="flex items-center gap-2 border-b border-slate-200 no-print">
-        <button
-          type="button"
-          onClick={() => setActiveView('product')}
-          className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-            activeView === 'product'
-              ? 'border-[#7F1D2E] text-[#7F1D2E]'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Package className="w-3.5 h-3.5" />
-          Product-wise & Dispatch Loading ({productSummary.length})
-        </button>
-        <button
-          type="button"
-          onClick={() => setActiveView('brand')}
-          className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
-            activeView === 'brand'
-              ? 'border-[#7F1D2E] text-[#7F1D2E]'
-              : 'border-transparent text-slate-500 hover:text-slate-800'
-          }`}
-        >
-          <Award className="w-3.5 h-3.5" />
-          Brand-wise Breakdown ({brandSummary.length})
-        </button>
-      </div>
-
-      {activeView === 'product' ? (
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
-          <div className="px-5 py-3.5 border-b border-slate-200 flex items-center justify-between">
-            <div className="flex items-center gap-2">
-              <Truck className="w-4 h-4 text-[#7F1D2E]" />
-              <h2 className="text-sm font-semibold text-slate-900">
-                Product-wise Sales & Consolidated Item Dispatch Summary
-              </h2>
-            </div>
-            <span className="text-xs text-slate-500">
-              {startDate || 'All'} → {endDate || 'Today'}
-            </span>
+      {/* Print-Only Header */}
+      <div className="mb-3 hidden border-b border-slate-300 pb-2 print:block">
+        <div className="flex items-baseline justify-between">
+          <div>
+            <h2 className="text-lg font-bold text-slate-900">{activeCompany?.name || 'InvoiceHub'}</h2>
+            <p className="text-xs text-slate-600">Sale Summary (Van Loading List) · {istPeriodText}</p>
           </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase text-[11px] border-b border-slate-200">
+          {activeCompany?.gstin && (
+            <p className="font-mono text-xs text-slate-600">GSTIN: {activeCompany.gstin}</p>
+          )}
+        </div>
+      </div>
+
+      {/* Product-Wise Van Loading Table */}
+      <div className="overflow-hidden rounded-xl border border-slate-200/80 bg-white shadow-sm print:rounded-none print:border-slate-300 print:shadow-none">
+        <div className="overflow-x-auto">
+          <table className="w-full min-w-[960px] text-left text-sm">
+            <thead className="border-b border-slate-200 bg-slate-50/80 text-[11px] font-semibold uppercase tracking-wider text-slate-500">
+              <tr>
+                <th className="w-14 px-3 py-3 text-right">Sr</th>
+                <th className="px-3 py-3">Code</th>
+                <th className="px-3 py-3">Description</th>
+                <th className="px-3 py-3 text-right">Qty Pcs</th>
+                <th className="px-3 py-3 text-right">Free Pcs</th>
+                <th className="px-3 py-3 text-right">Tonnage</th>
+                <th className="px-3 py-3 text-center">Cases-GB-Pcs</th>
+                <th className="px-3 py-3 text-right">T.Qty Pcs</th>
+                <th className="px-3 py-3 text-center">U/M</th>
+                <th className="px-3 py-3 text-right">Pcs/Case</th>
+                <th className="px-3 py-3 text-right">MRP</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100">
+              {loading ? (
                 <tr>
-                  <th className="px-4 py-3 font-semibold">Product / Brand</th>
-                  <th className="px-3 py-3 font-semibold text-right">Cases + Loose</th>
-                  <th className="px-3 py-3 font-semibold text-right">Total Units</th>
-                  <th className="px-3 py-3 font-semibold text-right">Gross Sales</th>
-                  <th className="px-3 py-3 font-semibold text-right">Discount</th>
-                  <th className="px-3 py-3 font-semibold text-right">Taxable</th>
-                  <th className="px-3 py-3 font-semibold text-right">CGST</th>
-                  <th className="px-3 py-3 font-semibold text-right">SGST</th>
-                  <th className="px-3 py-3 font-semibold text-right">IGST</th>
-                  <th className="px-4 py-3 font-semibold text-right">Net Sales</th>
+                  <td colSpan={11} className="px-4 py-10 text-center text-sm text-slate-400">
+                    Loading sale summary...
+                  </td>
                 </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 tabular-nums">
-                {loading ? (
-                  <tr>
-                    <td colSpan={10} className="px-4 py-8 text-center text-slate-400">
-                      Calculating sale summary...
-                    </td>
-                  </tr>
-                ) : productSummary.length === 0 ? (
-                  <tr>
-                    <td colSpan={10} className="px-4 py-10 text-center text-slate-400">
-                      No sales recorded in the selected date range.
-                    </td>
-                  </tr>
-                ) : (
-                  productSummary.map((row) => (
-                    <tr key={row.productId} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3">
-                        <p className="font-semibold text-slate-900">{row.productName}</p>
-                        <p className="text-[10px] text-slate-400 font-mono">
-                          {row.sku} · HSN {row.hsnCode} · {row.brandName}
-                        </p>
+              ) : productSummary.length === 0 ? (
+                <tr>
+                  <td colSpan={11} className="px-4 py-10 text-center text-sm text-slate-400">
+                    No product dispatches found for the selected period and filters.
+                  </td>
+                </tr>
+              ) : (
+                productSummary.map((row, idx) => {
+                  const pcsPerCase = Math.max(1, Number(row.unitsPerCase || 1));
+                  const billedPcs = Number(row.billedUnits ?? row.totalUnits ?? 0);
+                  const freePcs = Number(row.freeUnits ?? 0);
+                  const totalPcs = Number(row.totalUnits ?? billedPcs + freePcs);
+                  const cases = row.cases ?? Math.floor(totalPcs / pcsPerCase);
+                  const loosePcs = row.looseUnits ?? (totalPcs % pcsPerCase);
+
+                  return (
+                    <tr key={row.productId || idx} className="hover:bg-slate-50/70">
+                      <td className="w-14 px-3 py-3 text-right tabular-nums text-slate-500">
+                        {idx + 1}.
                       </td>
-                      <td className="px-3 py-3 text-right font-bold text-[#7F1D2E]">
-                        {row.cases}C + {row.looseUnits}U
+                      <td className="px-3 py-3 font-mono text-xs text-slate-700">
+                        {row.sku || '—'}
                       </td>
-                      <td className="px-3 py-3 text-right font-semibold text-slate-800">{row.totalUnits}</td>
-                      <td className="px-3 py-3 text-right text-slate-700">{formatINR(row.grossSales)}</td>
-                      <td className="px-3 py-3 text-right text-slate-500">{formatINR(row.discount)}</td>
-                      <td className="px-3 py-3 text-right text-slate-800">{formatINR(row.taxableValue)}</td>
-                      <td className="px-3 py-3 text-right text-slate-600">{formatINR(row.cgst)}</td>
-                      <td className="px-3 py-3 text-right text-slate-600">{formatINR(row.sgst)}</td>
-                      <td className="px-3 py-3 text-right text-slate-600">{formatINR(row.igst)}</td>
-                      <td className="px-4 py-3 text-right font-bold text-slate-900">
-                        {formatINR(row.netSalesValue)}
+                      <td className="px-3 py-3 font-medium text-slate-800">{row.productName}</td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {billedPcs}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-600">
+                        {freePcs > 0 ? freePcs : ''}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-600">
+                        {Number(row.tonnage || 0).toFixed(3)}
+                      </td>
+                      <td className="px-3 py-3 text-center font-medium tabular-nums text-slate-900">
+                        {cases}-0-{loosePcs}
+                      </td>
+                      <td className="px-3 py-3 text-right font-semibold tabular-nums text-slate-900">
+                        {totalPcs}
+                      </td>
+                      <td className="px-3 py-3 text-center text-xs uppercase text-slate-500">
+                        {row.unit || 'Nos'}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {pcsPerCase}
+                      </td>
+                      <td className="px-3 py-3 text-right tabular-nums text-slate-700">
+                        {Number(row.mrp || 0).toFixed(2)}
                       </td>
                     </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
-          </div>
+                  );
+                })
+              )}
+            </tbody>
+            <tfoot>
+              <tr className="border-t border-slate-200 bg-slate-50 font-semibold text-slate-900">
+                <td colSpan={3} className="px-3 py-3">
+                  Grand Total
+                </td>
+                <td className="px-3 py-3 text-right tabular-nums">{computedTotals.billedPcs}</td>
+                <td className="px-3 py-3 text-right tabular-nums">
+                  {computedTotals.freePcs > 0 ? computedTotals.freePcs : ''}
+                </td>
+                <td className="px-3 py-3 text-right tabular-nums">
+                  {Number(computedTotals.tonnage || 0).toFixed(3)}
+                </td>
+                <td className="px-3 py-3 text-center tabular-nums">
+                  {computedTotals.cases}-0-{computedTotals.loosePcs}
+                </td>
+                <td className="px-3 py-3 text-right tabular-nums">{computedTotals.totalPcs}</td>
+                <td className="px-3 py-3" />
+                <td className="px-3 py-3" />
+                <td className="px-3 py-3" />
+              </tr>
+            </tfoot>
+          </table>
         </div>
-      ) : (
-        <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm overflow-hidden">
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-xs">
-              <thead className="bg-slate-50 text-slate-500 uppercase text-[11px] border-b border-slate-200">
-                <tr>
-                  <th className="px-4 py-3 font-semibold">Brand / Principal</th>
-                  <th className="px-4 py-3 font-semibold text-right">Total Units</th>
-                  <th className="px-4 py-3 font-semibold text-right">Gross Sales</th>
-                  <th className="px-4 py-3 font-semibold text-right">Discount</th>
-                  <th className="px-4 py-3 font-semibold text-right">Taxable Value</th>
-                  <th className="px-4 py-3 font-semibold text-right">Total GST</th>
-                  <th className="px-4 py-3 font-semibold text-right">Net Sales Value</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100 tabular-nums">
-                {brandSummary.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} className="px-4 py-10 text-center text-slate-400">
-                      No brand sales recorded in the selected date range.
-                    </td>
-                  </tr>
-                ) : (
-                  brandSummary.map((row) => (
-                    <tr key={row.principalId} className="hover:bg-slate-50/70">
-                      <td className="px-4 py-3 font-semibold text-slate-900">{row.brandName}</td>
-                      <td className="px-4 py-3 text-right font-medium text-slate-800">{row.totalUnits}</td>
-                      <td className="px-4 py-3 text-right text-slate-700">{formatINR(row.grossSales)}</td>
-                      <td className="px-4 py-3 text-right text-slate-500">{formatINR(row.discount)}</td>
-                      <td className="px-4 py-3 text-right text-slate-800">{formatINR(row.taxableValue)}</td>
-                      <td className="px-4 py-3 text-right text-slate-700">{formatINR(row.taxAmount)}</td>
-                      <td className="px-4 py-3 text-right font-bold text-[#7F1D2E]">
-                        {formatINR(row.netSalesValue)}
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+      </div>
+
+      {/* Bottom Summary Report Card */}
+      <div className="mt-4 rounded-xl border border-slate-200/80 bg-white p-4 shadow-sm sm:p-5 print:rounded-none print:border-slate-300 print:shadow-none">
+        <h2 className="mb-3 text-sm font-semibold uppercase tracking-wide text-slate-500">
+          SUMMARY REPORT
+        </h2>
+        <dl className="max-w-sm space-y-1.5 text-sm">
+          <div className="flex items-center justify-between">
+            <dt className="text-slate-600">Sale for the period</dt>
+            <dd className="tabular-nums text-slate-900">{formatINR(saleForPeriod)}</dd>
           </div>
-        </div>
-      )}
+          <div className="flex items-center justify-between">
+            <dt className="text-slate-600">Scheme Amount</dt>
+            <dd className="tabular-nums text-slate-900">{formatAmt(schemeAmount)}</dd>
+          </div>
+          <div className="flex items-center justify-between">
+            <dt className="text-slate-600">Distributor Discount</dt>
+            <dd className="tabular-nums text-slate-900">{formatAmt(discountTotal)}</dd>
+          </div>
+          <div className="flex items-center justify-between">
+            <dt className="text-slate-600">GST Amount</dt>
+            <dd className="tabular-nums text-slate-900">{formatINR(gstAmount)}</dd>
+          </div>
+          <div className="flex items-center justify-between">
+            <dt className="text-slate-600">Rounding (-/+)</dt>
+            <dd className="tabular-nums text-slate-900">
+              {roundOffTotal >= 0 ? `+${formatAmt(roundOffTotal)}` : formatAmt(roundOffTotal)}
+            </dd>
+          </div>
+          <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 font-semibold text-slate-900">
+            <dt>Net Sale</dt>
+            <dd className="tabular-nums">{formatINR(netSale)}</dd>
+          </div>
+        </dl>
+      </div>
     </div>
   );
 }

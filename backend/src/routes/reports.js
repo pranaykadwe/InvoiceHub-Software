@@ -544,9 +544,12 @@ router.get('/daily-sales', handleDailySalesBills);
 router.get('/sale-summary', async (req, res, next) => {
   try {
     const companyId = req.companyId;
-    const { startDate, endDate, beatId, salesmanId, vehicleId } = req.query;
+    const { startDate, endDate, principalId, beatId, salesmanId, vehicleId } = req.query;
 
-    const query = { companyId };
+    const query = {
+      companyId,
+      status: { $nin: ['CANCELLED', 'DRAFT'] },
+    };
     if (startDate || endDate) {
       query.invoiceDate = {};
       if (startDate) {
@@ -564,7 +567,7 @@ router.get('/sale-summary', async (req, res, next) => {
     if (salesmanId) query.salesmanId = salesmanId;
     if (vehicleId) query.vehicleId = vehicleId;
 
-    const [invoices, products, principals] = await Promise.all([
+    const [rawInvoices, products, principals] = await Promise.all([
       Invoice.find(query).sort({ invoiceDate: -1 }),
       Product.find({ companyId }),
       Principal.find({ companyId }),
@@ -573,42 +576,70 @@ router.get('/sale-summary', async (req, res, next) => {
     const principalMap = new Map(principals.map((pr) => [pr._id.toString(), pr.name]));
     const productMap = new Map(products.map((p) => [p._id.toString(), p]));
 
+    const invoices = principalId
+      ? rawInvoices.filter((inv) => {
+          const directPr = inv.principalId ? inv.principalId.toString() : null;
+          if (directPr) return directPr === principalId;
+          const firstPid = inv.items?.[0]?.productId?.toString();
+          const inferredPr = firstPid ? productMap.get(firstPid)?.principalId?.toString() : null;
+          return inferredPr === principalId;
+        })
+      : rawInvoices;
+
     const productAgg = new Map();
     const brandAgg = new Map();
     const totals = {
       billCount: invoices.length,
       grossSales: 0,
+      schemeAmount: 0,
       totalDiscount: 0,
       taxableValue: 0,
       cgstTotal: 0,
       sgstTotal: 0,
       igstTotal: 0,
       totalTax: 0,
+      roundOffTotal: 0,
       netSalesValue: 0,
+      billedUnits: 0,
+      freeUnits: 0,
       totalUnits: 0,
+      tonnageTotal: 0,
     };
 
     for (const inv of invoices) {
-      totals.cgstTotal = round2(totals.cgstTotal + (inv.cgstTotal || 0));
-      totals.sgstTotal = round2(totals.sgstTotal + (inv.sgstTotal || 0));
-      totals.igstTotal = round2(totals.igstTotal + (inv.igstTotal || 0));
-      totals.totalTax = round2(totals.totalTax + (inv.totalTax || 0));
-      totals.netSalesValue = round2(totals.netSalesValue + (inv.grandTotal || 0));
+      totals.grossSales = round2(
+        totals.grossSales + Number(inv.grossAmount || round2((inv.subtotal || 0) + (inv.totalDiscount || 0)))
+      );
+      totals.totalDiscount = round2(totals.totalDiscount + Number(inv.totalDiscount || 0));
+      totals.taxableValue = round2(totals.taxableValue + Number(inv.subtotal || 0));
+      totals.cgstTotal = round2(totals.cgstTotal + Number(inv.cgstTotal || 0));
+      totals.sgstTotal = round2(totals.sgstTotal + Number(inv.sgstTotal || 0));
+      totals.igstTotal = round2(totals.igstTotal + Number(inv.igstTotal || 0));
+      totals.totalTax = round2(totals.totalTax + Number(inv.totalTax || 0));
+      totals.roundOffTotal = round2(totals.roundOffTotal + Number(inv.roundOff || 0));
+      totals.netSalesValue = round2(totals.netSalesValue + Number(inv.grandTotal || 0));
 
       for (const item of inv.items || []) {
         const prod = productMap.get(item.productId.toString());
         const prId = prod?.principalId ? prod.principalId.toString() : 'other';
         const brandName = prId !== 'other' ? principalMap.get(prId) || 'Own Brand' : 'Own / Unassigned';
         const upc = item.unitsPerCase || prod?.unitsPerCase || 1;
+        const unitLabel = prod?.unit || 'Nos';
+        const mrp = Number(item.mrp || prod?.mrp || 0);
 
-        const grossLine = round2((item.totalUnits || 0) * (item.rate || 0));
-        const discountLine = round2(grossLine - (item.taxableValue || 0));
+        const freeUnits = Number(item.freeUnits || 0);
+        const totalUnits = Number(item.totalUnits || 0);
+        const billedUnits = Math.max(0, totalUnits - freeUnits);
+        const grossLine = round2(billedUnits * Number(item.rate || 0));
+        const discountLine = Number(item.discountAmount ?? round2(grossLine - (item.taxableValue || 0)));
         const itemTax = round2((item.cgstAmount || 0) + (item.sgstAmount || 0) + (item.igstAmount || 0));
+        const lineTonnage = 0;
 
-        totals.grossSales = round2(totals.grossSales + grossLine);
-        totals.totalDiscount = round2(totals.totalDiscount + discountLine);
-        totals.taxableValue = round2(totals.taxableValue + (item.taxableValue || 0));
-        totals.totalUnits += item.totalUnits || 0;
+        totals.schemeAmount = round2(totals.schemeAmount + freeUnits * Number(item.rate || 0));
+        totals.billedUnits += billedUnits;
+        totals.freeUnits += freeUnits;
+        totals.totalUnits += totalUnits;
+        totals.tonnageTotal += lineTonnage;
 
         // Product-wise aggregation
         const pKey = item.productId.toString();
@@ -618,8 +649,13 @@ router.get('/sale-summary', async (req, res, next) => {
           sku: item.sku || prod?.sku || '',
           hsnCode: item.hsnCode,
           brandName,
+          unit: unitLabel,
           unitsPerCase: upc,
+          mrp,
+          billedUnits: 0,
+          freeUnits: 0,
           totalUnits: 0,
+          tonnage: 0,
           grossSales: 0,
           discount: 0,
           taxableValue: 0,
@@ -629,7 +665,11 @@ router.get('/sale-summary', async (req, res, next) => {
           totalTax: 0,
           netSalesValue: 0,
         };
-        pRow.totalUnits += item.totalUnits || 0;
+        pRow.billedUnits += billedUnits;
+        pRow.freeUnits += freeUnits;
+        pRow.totalUnits += totalUnits;
+        pRow.tonnage += lineTonnage;
+        if (mrp > 0) pRow.mrp = mrp;
         pRow.grossSales = round2(pRow.grossSales + grossLine);
         pRow.discount = round2(pRow.discount + discountLine);
         pRow.taxableValue = round2(pRow.taxableValue + (item.taxableValue || 0));
@@ -651,7 +691,7 @@ router.get('/sale-summary', async (req, res, next) => {
           taxAmount: 0,
           netSalesValue: 0,
         };
-        bRow.totalUnits += item.totalUnits || 0;
+        bRow.totalUnits += totalUnits;
         bRow.grossSales = round2(bRow.grossSales + grossLine);
         bRow.discount = round2(bRow.discount + discountLine);
         bRow.taxableValue = round2(bRow.taxableValue + (item.taxableValue || 0));
@@ -664,10 +704,15 @@ router.get('/sale-summary', async (req, res, next) => {
     const productSummary = Array.from(productAgg.values())
       .map((row) => ({
         ...row,
-        cases: Math.floor(row.totalUnits / row.unitsPerCase),
-        looseUnits: row.totalUnits % row.unitsPerCase,
+        cases: Math.floor(row.totalUnits / Math.max(1, row.unitsPerCase)),
+        looseUnits: row.totalUnits % Math.max(1, row.unitsPerCase),
       }))
       .sort((a, b) => b.netSalesValue - a.netSalesValue);
+
+    const totalCases = productSummary.reduce((sum, r) => sum + r.cases, 0);
+    const totalLoosePcs = productSummary.reduce((sum, r) => sum + r.looseUnits, 0);
+    totals.totalCases = totalCases;
+    totals.totalLoosePcs = totalLoosePcs;
 
     const brandSummary = Array.from(brandAgg.values()).sort(
       (a, b) => b.netSalesValue - a.netSalesValue
