@@ -87,7 +87,7 @@ const SIDEBAR_ITEMS = [
     id: 'masters',
     label: 'Masters',
     icon: Package,
-    matchPrefixes: ['/masters', '/products', '/principals', '/salesmen', '/beats', '/vehicles'],
+    matchPrefixes: ['/masters', '/products', '/principals'],
     children: [
       {
         label: 'Products',
@@ -96,9 +96,11 @@ const SIDEBAR_ITEMS = [
         matchPrefixes: ['/products'],
       },
       { label: 'Principals', to: '/principals', matchExact: ['/principals', '/masters/principals'] },
-      { label: 'Salesmen', to: '/salesmen', matchExact: ['/salesmen', '/masters/salesmen'] },
-      { label: 'Beats', to: '/beats', matchExact: ['/beats', '/masters/beats'] },
-      { label: 'Vehicles', to: '/vehicles', matchExact: ['/vehicles', '/masters/vehicles'] },
+      {
+        label: 'Salesmen, Beats & Vehicles',
+        to: '/masters/salesmen-beats-vehicles',
+        matchExact: ['/masters/salesmen-beats-vehicles', '/masters/logistics'],
+      },
     ],
   },
   {

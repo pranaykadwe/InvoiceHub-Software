@@ -126,12 +126,13 @@ export default function App() {
             <Route path="masters/principals" element={<PrincipalsPage />} />
             <Route path="masters/logistics" element={<LogisticsMastersPage />} />
             <Route path="masters/salesmen-beats-vehicles" element={<LogisticsMastersPage />} />
-            <Route path="masters/salesmen" element={<LogisticsMastersPage key="salesmen" initialTab="salesmen" />} />
-            <Route path="salesmen" element={<LogisticsMastersPage key="salesmen-root" initialTab="salesmen" />} />
-            <Route path="masters/beats" element={<LogisticsMastersPage key="beats" initialTab="beats" />} />
-            <Route path="beats" element={<LogisticsMastersPage key="beats-root" initialTab="beats" />} />
-            <Route path="masters/vehicles" element={<LogisticsMastersPage key="vehicles" initialTab="vehicles" />} />
-            <Route path="vehicles" element={<LogisticsMastersPage key="vehicles-root" initialTab="vehicles" />} />
+            <Route path="salesmen-beats-vehicles" element={<Navigate to="/masters/salesmen-beats-vehicles" replace />} />
+            <Route path="masters/salesmen" element={<Navigate to="/masters/salesmen-beats-vehicles" replace />} />
+            <Route path="salesmen" element={<Navigate to="/masters/salesmen-beats-vehicles" replace />} />
+            <Route path="masters/beats" element={<Navigate to="/masters/salesmen-beats-vehicles" replace />} />
+            <Route path="beats" element={<Navigate to="/masters/salesmen-beats-vehicles" replace />} />
+            <Route path="masters/vehicles" element={<Navigate to="/masters/salesmen-beats-vehicles" replace />} />
+            <Route path="vehicles" element={<Navigate to="/masters/salesmen-beats-vehicles" replace />} />
             <Route path="masters/:tab" element={<MastersPage />} />
 
             {/* Stock & Stock Inward */}

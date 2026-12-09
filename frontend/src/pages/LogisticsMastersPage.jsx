@@ -1,5 +1,4 @@
 import { useState, useEffect, useCallback } from 'react';
-import { useNavigate } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Users, MapPin, Truck } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -31,7 +30,6 @@ const StatusPill = ({ status }) => {
 
 export default function LogisticsMastersPage({ initialTab = 'salesmen' }) {
   const { activeCompany } = useAuth();
-  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState(initialTab);
 
   useEffect(() => {
@@ -40,7 +38,6 @@ export default function LogisticsMastersPage({ initialTab = 'salesmen' }) {
 
   const handleSelectTab = (tabId) => {
     setActiveTab(tabId);
-    navigate(`/${tabId}`);
   };
 
   const [salesmen, setSalesmen] = useState([]);
