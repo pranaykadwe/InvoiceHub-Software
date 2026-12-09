@@ -89,7 +89,12 @@ const SIDEBAR_ITEMS = [
     icon: Package,
     matchPrefixes: ['/masters', '/products', '/principals', '/salesmen', '/beats', '/vehicles'],
     children: [
-      { label: 'Products', to: '/products', matchExact: ['/products', '/products/new', '/masters', '/masters/products'] },
+      {
+        label: 'Products',
+        to: '/products',
+        matchExact: ['/products', '/products/new', '/masters', '/masters/products'],
+        matchPrefixes: ['/products'],
+      },
       { label: 'Principals', to: '/principals', matchExact: ['/principals', '/masters/principals'] },
       { label: 'Salesmen', to: '/salesmen', matchExact: ['/salesmen', '/masters/salesmen'] },
       { label: 'Beats', to: '/beats', matchExact: ['/beats', '/masters/beats'] },

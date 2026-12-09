@@ -1,4 +1,5 @@
 import { useState, useEffect, useCallback } from 'react';
+import { useNavigate } from 'react-router-dom';
 import { Plus, Pencil, Trash2, Users, MapPin, Truck } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -30,11 +31,17 @@ const StatusPill = ({ status }) => {
 
 export default function LogisticsMastersPage({ initialTab = 'salesmen' }) {
   const { activeCompany } = useAuth();
+  const navigate = useNavigate();
   const [activeTab, setActiveTab] = useState(initialTab);
 
   useEffect(() => {
     setActiveTab(initialTab);
   }, [initialTab]);
+
+  const handleSelectTab = (tabId) => {
+    setActiveTab(tabId);
+    navigate(`/${tabId}`);
+  };
 
   const [salesmen, setSalesmen] = useState([]);
   const [beats, setBeats] = useState([]);
@@ -189,7 +196,7 @@ export default function LogisticsMastersPage({ initialTab = 'salesmen' }) {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleSelectTab(tab.id)}
               className={`text-left bg-white rounded-xl shadow-sm p-4 border transition-all flex items-center justify-between ${
                 isSelected
                   ? 'border-[#7F1D2E] ring-2 ring-[#7F1D2E]/10'
@@ -220,7 +227,7 @@ export default function LogisticsMastersPage({ initialTab = 'salesmen' }) {
             <button
               key={tab.id}
               type="button"
-              onClick={() => setActiveTab(tab.id)}
+              onClick={() => handleSelectTab(tab.id)}
               className={`inline-flex items-center gap-1.5 px-4 py-2.5 text-xs font-semibold border-b-2 transition-colors ${
                 activeTab === tab.id
                   ? 'border-[#7F1D2E] text-[#7F1D2E]'

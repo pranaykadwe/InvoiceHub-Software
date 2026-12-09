@@ -126,12 +126,12 @@ export default function App() {
             <Route path="masters/principals" element={<PrincipalsPage />} />
             <Route path="masters/logistics" element={<LogisticsMastersPage />} />
             <Route path="masters/salesmen-beats-vehicles" element={<LogisticsMastersPage />} />
-            <Route path="masters/salesmen" element={<LogisticsMastersPage initialTab="salesmen" />} />
-            <Route path="salesmen" element={<LogisticsMastersPage initialTab="salesmen" />} />
-            <Route path="masters/beats" element={<LogisticsMastersPage initialTab="beats" />} />
-            <Route path="beats" element={<LogisticsMastersPage initialTab="beats" />} />
-            <Route path="masters/vehicles" element={<LogisticsMastersPage initialTab="vehicles" />} />
-            <Route path="vehicles" element={<LogisticsMastersPage initialTab="vehicles" />} />
+            <Route path="masters/salesmen" element={<LogisticsMastersPage key="salesmen" initialTab="salesmen" />} />
+            <Route path="salesmen" element={<LogisticsMastersPage key="salesmen-root" initialTab="salesmen" />} />
+            <Route path="masters/beats" element={<LogisticsMastersPage key="beats" initialTab="beats" />} />
+            <Route path="beats" element={<LogisticsMastersPage key="beats-root" initialTab="beats" />} />
+            <Route path="masters/vehicles" element={<LogisticsMastersPage key="vehicles" initialTab="vehicles" />} />
+            <Route path="vehicles" element={<LogisticsMastersPage key="vehicles-root" initialTab="vehicles" />} />
             <Route path="masters/:tab" element={<MastersPage />} />
 
             {/* Stock & Stock Inward */}
