@@ -3,16 +3,15 @@ import { NavLink, useLocation } from 'react-router-dom';
 import {
   LayoutDashboard,
   FileText,
+  Smartphone,
   ClipboardList,
-  BarChart3,
   Wallet,
   Store,
-  Database,
+  Package,
   Boxes,
-  PackagePlus,
-  TrendingUp,
+  Truck,
+  BarChart3,
   Building2,
-  ChevronRight,
   ChevronDown,
   PanelLeftClose,
   PanelLeftOpen,
@@ -23,34 +22,48 @@ const SIDEBAR_ITEMS = [
   {
     id: 'dashboard',
     label: 'Dashboard',
-    to: '/dashboard',
+    to: '/',
     icon: LayoutDashboard,
+    matchExact: ['/', '/dashboard'],
   },
   {
     id: 'invoices',
     label: 'Invoices',
     icon: FileText,
-    matchPrefix: '/invoices',
+    matchPrefixes: ['/invoices'],
     children: [
-      { label: 'New Invoice', to: '/invoices/new' },
-      { label: 'All Invoices', to: '/invoices', end: true },
+      { label: 'New Invoice', to: '/invoices/new', matchExact: ['/invoices/new'] },
+      { label: 'All Invoices', to: '/invoices', matchExact: ['/invoices'] },
     ],
   },
   {
     id: 'sales-orders',
     label: 'Sales Orders',
-    to: '/sales-orders',
-    icon: ClipboardList,
+    to: '/orders',
+    icon: Smartphone,
+    matchExact: ['/orders', '/sales-orders'],
   },
   {
     id: 'daily-reports',
     label: 'Daily Reports',
-    icon: BarChart3,
-    matchPrefix: '/daily-reports',
+    icon: ClipboardList,
+    matchPrefixes: ['/daily-reports'],
     children: [
-      { label: 'Daily Sales Bills', to: '/daily-reports/sales-bills' },
-      { label: 'Sale Summary', to: '/daily-reports/sale-summary' },
-      { label: 'Settle Bills', to: '/daily-reports/settle-bills' },
+      {
+        label: 'Daily Sales Bills',
+        to: '/daily-reports/sales',
+        matchExact: ['/daily-reports/sales', '/daily-reports/sales-bills'],
+      },
+      {
+        label: 'Sale Summary',
+        to: '/daily-reports/summary',
+        matchExact: ['/daily-reports/summary', '/daily-reports/sale-summary'],
+      },
+      {
+        label: 'Settle Bills',
+        to: '/daily-reports/settle',
+        matchExact: ['/daily-reports/settle', '/daily-reports/settle-bills'],
+      },
     ],
   },
   {
@@ -58,27 +71,30 @@ const SIDEBAR_ITEMS = [
     label: 'Credit',
     to: '/credit',
     icon: Wallet,
+    matchExact: ['/credit'],
   },
   {
     id: 'shops',
     label: 'Shops',
     icon: Store,
-    matchPrefix: '/shops',
+    matchPrefixes: ['/shops', '/clients'],
     children: [
-      { label: 'All Shops', to: '/shops', end: true },
-      { label: 'Add Shop', to: '/shops/new' },
-      { label: 'Shop Ledger', to: '/shops/ledger' },
+      { label: 'All Shops', to: '/clients', matchExact: ['/clients', '/shops'] },
+      { label: 'Add Shop', to: '/clients/new', matchExact: ['/clients/new', '/shops/new'] },
+      { label: 'Shop Ledger', to: '/shops/ledger', matchExact: ['/shops/ledger', '/clients/ledger'] },
     ],
   },
   {
     id: 'masters',
     label: 'Masters',
-    icon: Database,
-    matchPrefix: '/masters',
+    icon: Package,
+    matchPrefixes: ['/masters', '/products', '/principals', '/salesmen', '/beats', '/vehicles'],
     children: [
-      { label: 'Products', to: '/masters/products' },
-      { label: 'Principals', to: '/masters/principals' },
-      { label: 'Salesmen, Beats & Vehicles', to: '/masters/logistics' },
+      { label: 'Products', to: '/products', matchExact: ['/products', '/products/new', '/masters', '/masters/products'] },
+      { label: 'Principals', to: '/principals', matchExact: ['/principals', '/masters/principals'] },
+      { label: 'Salesmen', to: '/salesmen', matchExact: ['/salesmen', '/masters/salesmen'] },
+      { label: 'Beats', to: '/beats', matchExact: ['/beats', '/masters/beats'] },
+      { label: 'Vehicles', to: '/vehicles', matchExact: ['/vehicles', '/masters/vehicles'] },
     ],
   },
   {
@@ -86,36 +102,52 @@ const SIDEBAR_ITEMS = [
     label: 'Stock',
     to: '/stock',
     icon: Boxes,
+    matchExact: ['/stock'],
   },
   {
     id: 'stock-inward',
     label: 'Stock Inward',
-    icon: PackagePlus,
-    matchPrefix: '/stock-inward',
+    icon: Truck,
+    matchPrefixes: ['/stock-inward'],
     children: [
-      { label: 'New Entry', to: '/stock-inward/new' },
-      { label: 'All Entries', to: '/stock-inward/all' },
-      { label: 'Received Summary', to: '/stock-inward/received-summary' },
+      { label: 'New Inward', to: '/stock-inward/new', matchExact: ['/stock-inward/new'] },
+      { label: 'Inward History', to: '/stock-inward', matchExact: ['/stock-inward', '/stock-inward/all'] },
+      {
+        label: 'Received Summary',
+        to: '/stock-inward/received-summary',
+        matchExact: ['/stock-inward/received-summary'],
+      },
     ],
   },
   {
     id: 'analytics',
     label: 'Analytics',
-    icon: TrendingUp,
-    matchPrefix: '/analytics',
-    defaultOpen: true,
+    icon: BarChart3,
+    matchPrefixes: ['/analytics', '/gst-summary'],
     children: [
-      { label: 'Overview', to: '/analytics/overview' },
-      { label: 'GST Summary', to: '/analytics/gst-summary' },
+      { label: 'Sales Analytics', to: '/analytics', matchExact: ['/analytics', '/analytics/overview'] },
+      { label: 'GST Summary', to: '/analytics/gst', matchExact: ['/analytics/gst', '/analytics/gst-summary', '/gst-summary'] },
     ],
   },
   {
     id: 'company',
     label: 'Company',
-    to: '/company',
+    to: '/companies',
     icon: Building2,
+    matchExact: ['/companies', '/company'],
   },
 ];
+
+const matchesPath = (entry, pathname) => {
+  if (entry.matchExact?.includes(pathname)) return true;
+  if (entry.matchPrefixes?.some((prefix) => pathname === prefix || pathname.startsWith(`${prefix}/`))) {
+    return true;
+  }
+  if (entry.children?.some((child) => matchesPath(child, pathname))) {
+    return true;
+  }
+  return false;
+};
 
 export const getCompanyInitials = (name) => {
   if (!name) return 'IH';
@@ -128,9 +160,9 @@ export default function Sidebar({ activeCompany, sidebarOpen, collapsed, onToggl
   const location = useLocation();
 
   const [openMenus, setOpenMenus] = useState(() => {
-    const initial = { analytics: true };
+    const initial = {};
     for (const item of SIDEBAR_ITEMS) {
-      if (item.children && item.matchPrefix && location.pathname.startsWith(item.matchPrefix)) {
+      if (item.children && matchesPath(item, location.pathname)) {
         initial[item.id] = true;
       }
     }
@@ -139,7 +171,7 @@ export default function Sidebar({ activeCompany, sidebarOpen, collapsed, onToggl
 
   useEffect(() => {
     for (const item of SIDEBAR_ITEMS) {
-      if (item.children && item.matchPrefix && location.pathname.startsWith(item.matchPrefix)) {
+      if (item.children && matchesPath(item, location.pathname)) {
         setOpenMenus((prev) => (prev[item.id] ? prev : { ...prev, [item.id]: true }));
       }
     }
@@ -213,81 +245,86 @@ export default function Sidebar({ activeCompany, sidebarOpen, collapsed, onToggl
         </button>
       </div>
 
-      {/* Navigation Items (h-11 rounded-xl px-3 text-[15px] font-medium) */}
-      <nav className="relative z-10 flex-1 overflow-y-auto px-3 py-3 space-y-1">
+      {/* Main Navigation */}
+      <nav
+        className="relative z-10 scrollbar-thin flex-1 space-y-1 overflow-y-auto px-3 pb-4 pt-2"
+        aria-label="Main"
+      >
         {SIDEBAR_ITEMS.map((item) => {
           const Icon = item.icon;
+
           if (!item.children) {
+            const isItemActive = matchesPath(item, location.pathname);
             return (
               <NavLink
                 key={item.id}
                 to={item.to}
                 onClick={onClose}
                 title={collapsed ? item.label : undefined}
-                className={({ isActive }) =>
-                  `h-11 flex items-center ${
-                    collapsed ? 'justify-center px-0' : 'gap-3 px-3'
-                  } rounded-xl text-[15px] font-medium transition-all ${
-                    isActive
-                      ? 'bg-[#8B1D24] text-white shadow-md'
-                      : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
-                  }`
-                }
+                className={`flex h-11 w-full items-center ${
+                  collapsed ? 'justify-center px-0' : 'gap-3 px-3'
+                } rounded-xl text-[15px] font-medium transition-colors ${
+                  isItemActive
+                    ? 'bg-[#8B1D24] text-white shadow-[0_6px_16px_-6px_rgb(138_31_50/0.8)]'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
+                }`}
               >
-                <Icon className="w-[18px] h-[18px] shrink-0" />
+                <Icon className="h-[18px] w-[18px] shrink-0" />
                 {!collapsed && <span className="truncate">{item.label}</span>}
               </NavLink>
             );
           }
 
           const isExpanded = Boolean(openMenus[item.id]) && !collapsed;
-          const isGroupActive = Boolean(item.matchPrefix && location.pathname.startsWith(item.matchPrefix));
+          const isGroupActive = matchesPath(item, location.pathname);
 
           return (
-            <div key={item.id} className="space-y-0.5">
+            <div key={item.id}>
               <button
                 type="button"
+                aria-expanded={isExpanded}
                 onClick={() => toggleMenu(item.id)}
                 title={collapsed ? item.label : undefined}
-                className={`w-full h-11 flex items-center ${
-                  collapsed ? 'justify-center px-0' : 'justify-between px-3'
-                } rounded-xl text-[15px] font-medium transition-all ${
+                className={`flex h-11 w-full cursor-pointer items-center ${
+                  collapsed ? 'justify-center px-0' : 'justify-between gap-3 px-3'
+                } rounded-xl text-[15px] font-medium transition-colors ${
                   isGroupActive
-                    ? 'bg-white/[0.08] text-white'
-                    : 'text-slate-300 hover:bg-white/[0.06] hover:text-white'
+                    ? 'bg-[#8B1D24] text-white shadow-[0_6px_16px_-6px_rgb(138_31_50/0.8)]'
+                    : 'text-slate-300 hover:bg-white/5 hover:text-white'
                 }`}
               >
-                <span className="flex items-center gap-3 min-w-0">
-                  <Icon className="w-[18px] h-[18px] shrink-0" />
+                <span className="flex min-w-0 items-center gap-3">
+                  <Icon className="h-[18px] w-[18px] shrink-0" />
                   {!collapsed && <span className="truncate">{item.label}</span>}
                 </span>
-                {!collapsed &&
-                  (isExpanded ? (
-                    <ChevronDown className="w-4 h-4 text-slate-400 shrink-0" />
-                  ) : (
-                    <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
-                  ))}
+                {!collapsed && (
+                  <ChevronDown
+                    className={`h-4 w-4 shrink-0 transition-transform duration-200 ${
+                      isExpanded ? '' : '-rotate-90'
+                    } ${isGroupActive ? 'text-white/90' : 'text-slate-400'}`}
+                  />
+                )}
               </button>
 
               {isExpanded && (
-                <div className="ml-4 pl-3 border-l border-white/10 space-y-0.5 py-0.5">
-                  {item.children.map((sub) => (
-                    <NavLink
-                      key={sub.to}
-                      to={sub.to}
-                      end={Boolean(sub.end)}
-                      onClick={onClose}
-                      className={({ isActive }) =>
-                        `flex items-center px-3 py-2 rounded-lg text-[13px] font-medium transition-all ${
-                          isActive
-                            ? 'bg-[#8B1D24] text-white shadow-sm'
-                            : 'text-slate-400 hover:bg-white/5 hover:text-slate-200'
-                        }`
-                      }
-                    >
-                      <span className="truncate">{sub.label}</span>
-                    </NavLink>
-                  ))}
+                <div className="ml-[22px] mt-1 space-y-0.5 border-l border-white/10 pl-3">
+                  {item.children.map((sub) => {
+                    const isChildActive = matchesPath(sub, location.pathname);
+                    return (
+                      <NavLink
+                        key={sub.to}
+                        to={sub.to}
+                        onClick={onClose}
+                        className={`block rounded-lg px-3 py-2 text-sm transition-colors ${
+                          isChildActive
+                            ? 'bg-[#8B1D24]/90 font-medium text-white'
+                            : 'text-slate-400 hover:bg-white/5 hover:text-white'
+                        }`}
+                      >
+                        <span className="block truncate">{sub.label}</span>
+                      </NavLink>
+                    );
+                  })}
                 </div>
               )}
             </div>

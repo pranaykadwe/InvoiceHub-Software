@@ -32,11 +32,12 @@ const StatusPill = ({ status }) => {
   );
 };
 
-export default function MastersPage() {
+export default function MastersPage({ initialTab }) {
   const { activeCompany } = useAuth();
   const { tab: routeTab } = useParams();
   const navigate = useNavigate();
-  const validTab = TABS.some((t) => t.id === routeTab) ? routeTab : 'products';
+  const resolvedTab = routeTab || initialTab;
+  const validTab = TABS.some((t) => t.id === resolvedTab) ? resolvedTab : 'products';
   const [activeTab, setActiveTab] = useState(validTab);
 
   useEffect(() => {

@@ -104,18 +104,25 @@ export default function App() {
 
             {/* Shops */}
             <Route path="shops" element={<ShopsPage />} />
+            <Route path="clients" element={<ShopsPage />} />
             <Route path="shops/new" element={<AddShopPage />} />
             <Route path="clients/new" element={<AddShopPage />} />
             <Route path="shops/ledger" element={<ShopLedgerPage />} />
+            <Route path="clients/ledger" element={<ShopLedgerPage />} />
 
             {/* Masters */}
             <Route path="masters" element={<MastersPage />} />
-            <Route path="products/new" element={<MastersPage />} />
+            <Route path="products" element={<MastersPage initialTab="products" />} />
+            <Route path="products/new" element={<MastersPage initialTab="products" />} />
+            <Route path="principals" element={<MastersPage initialTab="principals" />} />
             <Route path="masters/logistics" element={<LogisticsMastersPage />} />
             <Route path="masters/salesmen-beats-vehicles" element={<LogisticsMastersPage />} />
             <Route path="masters/salesmen" element={<LogisticsMastersPage initialTab="salesmen" />} />
+            <Route path="salesmen" element={<LogisticsMastersPage initialTab="salesmen" />} />
             <Route path="masters/beats" element={<LogisticsMastersPage initialTab="beats" />} />
+            <Route path="beats" element={<LogisticsMastersPage initialTab="beats" />} />
             <Route path="masters/vehicles" element={<LogisticsMastersPage initialTab="vehicles" />} />
+            <Route path="vehicles" element={<LogisticsMastersPage initialTab="vehicles" />} />
             <Route path="masters/:tab" element={<MastersPage />} />
 
             {/* Stock & Stock Inward */}
@@ -129,11 +136,12 @@ export default function App() {
             <Route path="analytics" element={<Navigate to="/analytics/overview" replace />} />
             <Route path="analytics/overview" element={<AnalyticsOverviewPage />} />
             <Route path="analytics/gst-summary" element={<GstSummaryPage />} />
+            <Route path="analytics/gst" element={<GstSummaryPage />} />
             <Route path="gst-summary" element={<Navigate to="/analytics/gst-summary" replace />} />
 
             {/* Company */}
             <Route path="company" element={<CompaniesPage />} />
-            <Route path="companies" element={<Navigate to="/company" replace />} />
+            <Route path="companies" element={<CompaniesPage />} />
           </Route>
 
           <Route path="*" element={<Navigate to="/dashboard" replace />} />
