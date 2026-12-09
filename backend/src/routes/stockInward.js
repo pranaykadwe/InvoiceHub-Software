@@ -208,6 +208,7 @@ router.post('/', async (req, res, next) => {
     const calculatedItems = [];
     let totalCases = 0;
     let totalLooseUnits = 0;
+    let totalFreePieces = 0;
     let totalUnits = 0;
     let subtotal = 0;
     let totalTax = 0;
@@ -219,29 +220,59 @@ router.post('/', async (req, res, next) => {
         return res.status(400).json({ message: `Product not found: ${raw.productId}` });
       }
 
+      const upc = Math.max(1, Number(product.unitsPerCase || 1));
       const cases = Math.max(0, Number(raw.cases || 0));
-      const looseUnits = Math.max(0, Number(raw.looseUnits || 0));
-      const upc = product.unitsPerCase || 1;
-      const lineTotalUnits = cases * upc + looseUnits;
+      const freePieces = Math.max(0, Math.floor(Number(raw.freePieces ?? raw.freeUnits ?? 0)));
+
+      let billedUnits = 0;
+      let looseUnits = 0;
+      if (raw.pcs !== undefined && raw.pcs !== '') {
+        billedUnits = Math.max(0, Number(raw.pcs || 0));
+        looseUnits = billedUnits % upc;
+      } else {
+        looseUnits = Math.max(0, Number(raw.looseUnits || 0));
+        billedUnits = cases * upc + looseUnits;
+      }
+
+      const lineTotalUnits = billedUnits + freePieces;
       if (lineTotalUnits <= 0) {
         return res.status(400).json({ message: `Quantity must be greater than 0 for ${product.name}` });
       }
 
-      const purchaseRate =
-        raw.purchaseRate !== undefined && raw.purchaseRate !== ''
+      const hasExplicitAmount =
+        (raw.amount !== undefined && raw.amount !== '' && raw.amount !== null) ||
+        (raw.taxableValue !== undefined && raw.taxableValue !== '' && raw.taxableValue !== null);
+      const hasExplicitRate =
+        raw.purchaseRate !== undefined && raw.purchaseRate !== '' && raw.purchaseRate !== null;
+
+      let taxableValue = 0;
+      let purchaseRate = Number(product.purchaseRate || product.rate || 0);
+
+      if (hasExplicitAmount) {
+        taxableValue = round2(Math.max(0, Number(raw.amount ?? raw.taxableValue)));
+        purchaseRate = hasExplicitRate
+          ? Math.max(0, Number(raw.purchaseRate))
+          : billedUnits > 0
+          ? round2(taxableValue / billedUnits)
+          : 0;
+      } else {
+        purchaseRate = hasExplicitRate
           ? Math.max(0, Number(raw.purchaseRate))
           : Number(product.purchaseRate || product.rate || 0);
+        taxableValue = round2(billedUnits * purchaseRate);
+      }
+
       const gstRate =
         raw.gstRate !== undefined && raw.gstRate !== ''
           ? Math.max(0, Number(raw.gstRate))
           : Number(product.gstRate || 0);
 
-      const taxableValue = round2(lineTotalUnits * purchaseRate);
       const taxAmount = round2((taxableValue * gstRate) / 100);
       const lineTotal = round2(taxableValue + taxAmount);
 
       totalCases += cases;
       totalLooseUnits += looseUnits;
+      totalFreePieces += freePieces;
       totalUnits += lineTotalUnits;
       subtotal = round2(subtotal + taxableValue);
       totalTax = round2(totalTax + taxAmount);
@@ -256,6 +287,8 @@ router.post('/', async (req, res, next) => {
         batchNotes: raw.batchNotes || '',
         cases,
         looseUnits,
+        billedUnits,
+        freePieces,
         totalUnits: lineTotalUnits,
         purchaseRate,
         gstRate,
@@ -301,7 +334,7 @@ router.post('/', async (req, res, next) => {
         balanceAfter: updated.stockQty,
         unitCost: item.purchaseRate,
         referenceType: 'PURCHASE',
-        referenceNumber: supplierInvoiceNumber || inwardNumber,
+        referenceNumber: (supplierInvoiceNumber || '').trim() || inwardNumber,
         supplierName: resolvedSupplierName,
         remarks: item.batchNotes || remarks || `Inward ${inwardNumber}`,
         date: entryDate,
@@ -319,6 +352,7 @@ router.post('/', async (req, res, next) => {
       totalItems: calculatedItems.length,
       totalCases,
       totalLooseUnits,
+      totalFreePieces,
       totalUnits,
       subtotal,
       totalTax,
