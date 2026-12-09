@@ -27,8 +27,10 @@ const formatLedgerLabel = (entry) => {
 router.get('/', async (req, res, next) => {
   try {
     const { search, principalId, status } = req.query;
-    const query = { companyId: req.companyId, isActive: true };
-    if (principalId) query.principalId = principalId;
+    const query = { companyId: req.companyId, isActive: { $ne: false } };
+    if (principalId && principalId !== 'ALL' && principalId !== 'undefined') {
+      query.principalId = principalId;
+    }
     if (search && search.trim()) {
       const regex = new RegExp(search.trim(), 'i');
       query.$or = [{ name: regex }, { sku: regex }, { hsnCode: regex }];

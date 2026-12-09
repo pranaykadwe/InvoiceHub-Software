@@ -12,6 +12,10 @@
   font-variant-numeric: tabular-nums;
 }
 
+.card {
+  @apply rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)];
+}
+
 /* Custom subtle scrollbars */
 ::-webkit-scrollbar {
   width: 6px;

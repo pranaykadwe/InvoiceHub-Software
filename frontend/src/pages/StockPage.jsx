@@ -2,6 +2,7 @@ import { useState, useEffect, useCallback } from 'react';
 import { Link } from 'react-router-dom';
 import {
   ChevronRight,
+  ChevronDown,
   Truck,
   Boxes,
   PackageX,
@@ -146,6 +147,10 @@ export default function StockPage() {
       setLoading(false);
     }
   }, [activeCompany?._id, debouncedSearch, principalId, stockStatus, requestWithRetry]);
+
+  useEffect(() => {
+    setPrincipalId('');
+  }, [activeCompany?._id]);
 
   useEffect(() => {
     loadStock();
@@ -312,7 +317,7 @@ export default function StockPage() {
         <button
           type="button"
           onClick={() => toggleStatusFilter('tracked')}
-          className={`card flex w-full items-center gap-3 p-4 text-left transition-all sm:gap-4 sm:p-5 ${
+          className={`rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex w-full items-center gap-3 p-4 text-left transition-all sm:gap-4 sm:p-5 ${
             stockStatus === 'tracked' ? 'ring-2 ring-[#8B1D24]/40' : 'hover:border-slate-300'
           }`}
         >
@@ -330,7 +335,7 @@ export default function StockPage() {
         <button
           type="button"
           onClick={() => toggleStatusFilter('out')}
-          className={`card flex w-full items-center gap-3 p-4 text-left transition-all sm:gap-4 sm:p-5 ${
+          className={`rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)] flex w-full items-center gap-3 p-4 text-left transition-all sm:gap-4 sm:p-5 ${
             stockStatus === 'out' ? 'ring-2 ring-[#8B1D24]/40' : 'hover:border-slate-300'
           }`}
         >
@@ -345,7 +350,7 @@ export default function StockPage() {
           </div>
         </button>
 
-        <div className="card col-span-2 flex w-full items-center gap-3 p-4 text-left xl:col-span-1 sm:gap-4 sm:p-5">
+        <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)] col-span-2 flex w-full items-center gap-3 p-4 text-left xl:col-span-1 sm:gap-4 sm:p-5">
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-red-50 text-[#8B1D24] sm:h-12 sm:w-12">
             <IndianRupee className="h-5 w-5 sm:h-6 sm:w-6" />
           </div>
@@ -358,58 +363,75 @@ export default function StockPage() {
         </div>
       </div>
 
-      {/* 3-Column Filter Bar */}
-      <div className="card mb-5 grid gap-3 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)]">
-        <div className="relative sm:col-span-2 lg:col-span-1">
-          <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            placeholder="Search product name or code…"
-            className="h-11 w-full rounded-lg border border-slate-200 bg-white pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
-          />
+      {/* Unified Filter Bar + Stock Data Table Card */}
+      <div className="rounded-xl border border-slate-200/80 bg-white shadow-[0_1px_2px_rgba(16,24,40,0.04)] overflow-hidden">
+        {/* 3-Column Filter Bar */}
+        <div className="grid gap-3 border-b border-slate-100 p-4 sm:grid-cols-2 sm:p-5 lg:grid-cols-[minmax(0,1.6fr)_minmax(0,1fr)_minmax(0,1fr)]">
+          <div className="relative sm:col-span-2 lg:col-span-1">
+            <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <input
+              type="text"
+              value={search}
+              onChange={(e) => setSearch(e.target.value)}
+              placeholder="Search product name or code…"
+              className="h-11 w-full rounded-lg border border-slate-200 bg-white pl-10 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
+            />
+          </div>
+
+          <div className="relative">
+            <select
+              value={principalId}
+              onChange={(e) => setPrincipalId(e.target.value)}
+              aria-label="Filter by Principal"
+              className="h-11 w-full appearance-none rounded-lg border border-slate-200 bg-white pl-3 pr-9 text-sm text-slate-700 focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
+            >
+              <option value="">All Principals</option>
+              {principals.map((p) => (
+                <option key={p._id} value={p._id}>
+                  {p.name}
+                </option>
+              ))}
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          </div>
+
+          <div className="relative">
+            <select
+              value={stockStatus}
+              onChange={(e) => setStockStatus(e.target.value)}
+              aria-label="Filter by Stock Status"
+              className="h-11 w-full appearance-none rounded-lg border border-slate-200 bg-white pl-3 pr-9 text-sm text-slate-700 focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
+            >
+              <option value="all">All products</option>
+              <option value="tracked">Tracked</option>
+              <option value="out">Out of stock</option>
+              <option value="untracked">Not tracked yet</option>
+            </select>
+            <ChevronDown className="pointer-events-none absolute right-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+          </div>
         </div>
 
-        <select
-          value={principalId}
-          onChange={(e) => setPrincipalId(e.target.value)}
-          aria-label="Filter by Principal"
-          className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
-        >
-          <option value="">All Principals</option>
-          {principals.map((p) => (
-            <option key={p._id} value={p._id}>
-              {p.name}
-            </option>
-          ))}
-        </select>
-
-        <select
-          value={stockStatus}
-          onChange={(e) => setStockStatus(e.target.value)}
-          aria-label="Filter by Stock Status"
-          className="h-11 w-full rounded-lg border border-slate-200 bg-white px-3 text-sm text-slate-700 focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
-        >
-          <option value="all">All products</option>
-          <option value="tracked">Tracked</option>
-          <option value="out">Out of stock</option>
-          <option value="untracked">Not tracked yet</option>
-        </select>
-      </div>
-
-      {/* Stock Data Table */}
-      <div className="card overflow-hidden">
+        {/* Stock Data Table */}
         <div className="overflow-x-auto">
           <table className="w-full min-w-[860px] border-collapse text-left text-sm">
             <thead>
-              <tr className="border-b border-slate-100 bg-slate-50/70 text-xs font-semibold uppercase tracking-wide text-slate-500">
-                <th className="px-4 py-3.5 sm:px-5">Code</th>
-                <th className="px-4 py-3.5">Product</th>
-                <th className="px-4 py-3.5 text-right">In stock</th>
-                <th className="px-4 py-3.5 text-right">Value</th>
-                <th className="px-4 py-3.5">Last change</th>
-                <th className="w-28 px-4 py-3.5 text-right sm:px-5">Action</th>
+              <tr className="border-b border-slate-100 bg-slate-50/80">
+                <th className="px-4 py-3 text-xs font-semibold text-slate-600 normal-case sm:px-5">
+                  Code
+                </th>
+                <th className="px-4 py-3 text-xs font-semibold text-slate-600 normal-case">
+                  Product
+                </th>
+                <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600 normal-case">
+                  In stock
+                </th>
+                <th className="px-4 py-3 text-right text-xs font-semibold text-slate-600 normal-case">
+                  Value
+                </th>
+                <th className="px-4 py-3 text-xs font-semibold text-slate-600 normal-case">
+                  Last change
+                </th>
+                <th className="w-28 px-4 py-3 text-right text-xs font-semibold text-slate-600 normal-case sm:px-5" />
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100">
