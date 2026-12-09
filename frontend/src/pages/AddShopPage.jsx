@@ -1,5 +1,5 @@
 import { useState, useEffect } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useParams } from 'react-router-dom';
 import { ArrowLeft, Store, CheckCircle2 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
@@ -8,9 +8,13 @@ import { INDIAN_STATES } from '../utils/formatters';
 export default function AddShopPage() {
   const { activeCompany } = useAuth();
   const navigate = useNavigate();
+  const { id: editId } = useParams();
+  const isEditing = Boolean(editId);
 
   const [beats, setBeats] = useState([]);
+  const [salesmen, setSalesmen] = useState([]);
   const [form, setForm] = useState({
+    partyCode: '',
     name: '',
     ownerName: '',
     gstin: '',
@@ -20,40 +24,85 @@ export default function AddShopPage() {
     address: '',
     city: '',
     beatId: '',
+    salesmanId: '',
     creditLimit: 50000,
   });
+  const [loadingShop, setLoadingShop] = useState(isEditing);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState('');
 
   useEffect(() => {
-    const loadBeats = async () => {
+    const loadData = async () => {
       try {
-        const { data } = await api.get('/masters/beats');
-        const list = data.items || [];
-        setBeats(list);
-        if (list.length > 0) {
-          setForm((prev) => ({ ...prev, beatId: prev.beatId || list[0]._id }));
+        const [beatRes, smRes, shopRes] = await Promise.all([
+          api.get('/masters/beats'),
+          api.get('/masters/salesmen'),
+          editId ? api.get(`/clients/${editId}`) : Promise.resolve(null),
+        ]);
+        const beatList = beatRes.data.items || [];
+        setBeats(beatList);
+        setSalesmen(smRes.data.items || []);
+
+        if (shopRes?.data?.shop) {
+          const s = shopRes.data.shop;
+          setForm({
+            partyCode: s.partyCode || '',
+            name: s.name || '',
+            ownerName: s.ownerName || '',
+            gstin: s.gstin || '',
+            stateCode: s.stateCode || activeCompany?.stateCode || '27',
+            stateName: s.stateName || activeCompany?.stateName || 'Maharashtra',
+            phone: s.phone || '',
+            address: s.address || '',
+            city: s.city || '',
+            beatId: s.beatId?._id || s.beatId || '',
+            salesmanId: s.salesmanId?._id || s.salesmanId || '',
+            creditLimit: s.creditLimit ?? 50000,
+          });
+        } else if (beatList.length > 0) {
+          setForm((prev) => ({ ...prev, beatId: prev.beatId || beatList[0]._id }));
         }
       } catch (err) {
         console.error(err);
+        if (editId) setError('Failed to load shop details.');
+      } finally {
+        setLoadingShop(false);
       }
     };
-    loadBeats();
-  }, [activeCompany?._id]);
+    loadData();
+  }, [activeCompany?._id, editId]);
 
   const handleSubmit = async (e) => {
     e.preventDefault();
     setError('');
     setSubmitting(true);
     try {
-      await api.post('/shops', { ...form, beatId: form.beatId || null });
-      navigate('/shops');
+      const payload = {
+        ...form,
+        partyCode: form.partyCode.trim().toUpperCase(),
+        beatId: form.beatId || null,
+        salesmanId: form.salesmanId || null,
+      };
+      if (isEditing) {
+        await api.put(`/clients/${editId}`, payload);
+      } else {
+        await api.post('/clients', payload);
+      }
+      navigate('/clients');
     } catch (err) {
-      setError(err.response?.data?.message || 'Failed to add shop');
+      setError(err.response?.data?.message || `Failed to ${isEditing ? 'update' : 'add'} shop`);
     } finally {
       setSubmitting(false);
     }
   };
+
+  if (loadingShop) {
+    return (
+      <div className="p-8 text-center text-sm text-slate-500">
+        Loading shop details...
+      </div>
+    );
+  }
 
   return (
     <form onSubmit={handleSubmit} className="space-y-5 max-w-3xl">
@@ -61,41 +110,53 @@ export default function AddShopPage() {
         <div className="flex items-center gap-3">
           <button
             type="button"
-            onClick={() => navigate('/shops')}
+            onClick={() => navigate('/clients')}
             className="p-2 rounded-lg bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
           >
             <ArrowLeft className="w-4 h-4" />
           </button>
           <div>
-            <h1 className="text-xl font-bold text-slate-900">Add New Retailer Shop</h1>
+            <h1 className="text-xl font-bold text-slate-900">
+              {isEditing ? 'Edit Retailer Shop' : 'Add New Retailer Shop'}
+            </h1>
             <p className="text-xs text-slate-500">
-              Onboard a retailer with GSTIN, Beat assignment, State Code, and Credit Limit
+              Onboard a retailer with Party Code, GSTIN, Beat & Salesman assignment, and Credit Limit
             </p>
           </div>
         </div>
         <button
           type="submit"
           disabled={submitting}
-          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#7F1D2E] hover:bg-[#8C1D38] text-white text-xs font-semibold shadow-sm disabled:opacity-60"
+          className="inline-flex items-center gap-2 px-5 py-2.5 rounded-lg bg-[#8B1D24] hover:bg-[#73161C] text-white text-xs font-semibold shadow-sm disabled:opacity-60"
         >
           <CheckCircle2 className="w-4 h-4" />
-          {submitting ? 'Saving Shop...' : 'Create Retailer Shop'}
+          {submitting ? 'Saving Shop...' : isEditing ? 'Save Changes' : 'Create Retailer Shop'}
         </button>
       </div>
 
       {error && (
-        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-[#7F1D2E] font-medium">
+        <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-[#8B1D24] font-medium">
           {error}
         </div>
       )}
 
       <div className="bg-white border border-slate-200/80 rounded-xl shadow-sm p-6 space-y-4">
         <div className="flex items-center gap-2 pb-3 border-b border-slate-100">
-          <Store className="w-4 h-4 text-[#7F1D2E]" />
+          <Store className="w-4 h-4 text-[#8B1D24]" />
           <h2 className="text-sm font-semibold text-slate-900">Retailer Profile & Tax Details</h2>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Party Code</label>
+            <input
+              type="text"
+              value={form.partyCode}
+              onChange={(e) => setForm({ ...form, partyCode: e.target.value.toUpperCase() })}
+              placeholder="e.g. RT-0142"
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-[#8B1D24]"
+            />
+          </div>
           <div>
             <label className="block text-xs font-semibold text-slate-700 mb-1">Shop Name *</label>
             <input
@@ -104,7 +165,7 @@ export default function AddShopPage() {
               value={form.name}
               onChange={(e) => setForm({ ...form, name: e.target.value })}
               placeholder="e.g. Mahalaxmi Super Market"
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#7F1D2E]"
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#8B1D24]"
             />
           </div>
           <div>
@@ -114,26 +175,26 @@ export default function AddShopPage() {
               value={form.ownerName}
               onChange={(e) => setForm({ ...form, ownerName: e.target.value })}
               placeholder="e.g. Prakash Jain"
-              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#7F1D2E]"
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg focus:outline-none focus:border-[#8B1D24]"
             />
           </div>
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           <div>
             <label className="block text-xs font-medium text-slate-700 mb-1">
-              GSTIN (Leave blank for B2C)
+              GSTIN (Blank for B2C)
             </label>
             <input
               type="text"
               value={form.gstin}
               onChange={(e) => setForm({ ...form, gstin: e.target.value.toUpperCase() })}
               placeholder="27AABCM4512R1Z9"
-              className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-[#7F1D2E]"
+              className="w-full px-3 py-2 text-xs font-mono border border-slate-200 rounded-lg focus:outline-none focus:border-[#8B1D24]"
             />
           </div>
           <div>
-            <label className="block text-xs font-semibold text-slate-700 mb-1">State (Place of Supply) *</label>
+            <label className="block text-xs font-semibold text-slate-700 mb-1">State *</label>
             <select
               value={form.stateCode}
               onChange={(e) => {
@@ -164,6 +225,21 @@ export default function AddShopPage() {
               ))}
             </select>
           </div>
+          <div>
+            <label className="block text-xs font-medium text-slate-700 mb-1">Salesman</label>
+            <select
+              value={form.salesmanId}
+              onChange={(e) => setForm({ ...form, salesmanId: e.target.value })}
+              className="w-full px-3 py-2 text-xs border border-slate-200 rounded-lg bg-white"
+            >
+              <option value="">From Beat / Unassigned</option>
+              {salesmen.map((sm) => (
+                <option key={sm._id} value={sm._id}>
+                  {sm.name}
+                </option>
+              ))}
+            </select>
+          </div>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
@@ -178,7 +254,7 @@ export default function AddShopPage() {
             />
           </div>
           <div>
-            <label className="block text-xs font-medium text-slate-700 mb-1">City</label>
+            <label className="block text-xs font-medium text-slate-700 mb-1">City / Area</label>
             <input
               type="text"
               value={form.city}

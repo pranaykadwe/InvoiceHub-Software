@@ -103,6 +103,7 @@ app.use('/api/sales-orders', salesOrderRoutes);
 app.use('/api/payments', paymentRoutes);
 app.use('/api/credit', creditRoutes);
 app.use('/api/shops', shopRoutes);
+app.use('/api/clients', shopRoutes);
 app.use('/api/masters', masterRoutes);
 app.use('/api/stock', stockRoutes);
 app.use('/api/stock-inward', stockInwardRoutes);
