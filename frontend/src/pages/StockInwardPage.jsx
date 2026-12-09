@@ -647,7 +647,7 @@ export default function StockInwardPage() {
                     </td>
 
                     <td className="w-20 px-2 py-2.5 text-right">
-                      {prod ? (
+                      {prod && Number(prod.unitsPerCase || 1) > 1 ? (
                         <input
                           ref={(el) => {
                             casesInputRefs.current[idx] = el;
@@ -663,85 +663,69 @@ export default function StockInwardPage() {
                               pcsInputRefs.current[idx]?.focus();
                             }
                           }}
-                          className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-right text-sm tabular-nums focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
+                          className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-right text-sm tabular-nums focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
                         />
                       ) : (
-                        <span className="text-slate-300">—</span>
+                        <span className="block py-2 text-right text-xs text-slate-400">—</span>
                       )}
                     </td>
 
                     <td className="w-20 px-2 py-2.5 text-right">
-                      {prod ? (
-                        <input
-                          ref={(el) => {
-                            pcsInputRefs.current[idx] = el;
-                          }}
-                          type="number"
-                          inputMode="decimal"
-                          min="0"
-                          step="any"
-                          value={row.pcs}
-                          onChange={(e) => handlePcsChange(idx, e.target.value)}
-                          className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-right text-sm tabular-nums focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
-                        />
-                      ) : (
-                        <span className="text-slate-300">—</span>
-                      )}
+                      <input
+                        ref={(el) => {
+                          pcsInputRefs.current[idx] = el;
+                        }}
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="any"
+                        value={row.pcs}
+                        onChange={(e) => handlePcsChange(idx, e.target.value)}
+                        className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-right text-sm tabular-nums focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
+                      />
                     </td>
 
                     <td className="w-16 px-2 py-2.5 text-right">
-                      {prod ? (
-                        <input
-                          type="number"
-                          inputMode="numeric"
-                          min="0"
-                          step="1"
-                          value={row.free}
-                          onChange={(e) => handleFreeChange(idx, e.target.value)}
-                          placeholder="0"
-                          className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-right text-sm tabular-nums placeholder:text-slate-300 focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
-                        />
-                      ) : (
-                        <span className="text-slate-300">—</span>
-                      )}
+                      <input
+                        type="number"
+                        inputMode="numeric"
+                        min="0"
+                        step="1"
+                        value={row.free}
+                        onChange={(e) => handleFreeChange(idx, e.target.value)}
+                        placeholder="0"
+                        className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-right text-sm tabular-nums placeholder:text-slate-300 focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
+                      />
                     </td>
 
                     <td className="w-28 px-2 py-2.5 text-right">
-                      {prod ? (
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          min="0"
-                          step="any"
-                          value={row.rate}
-                          onChange={(e) => handleRateChange(idx, e.target.value)}
-                          className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-right text-sm tabular-nums focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
-                        />
-                      ) : (
-                        <span className="text-slate-300">—</span>
-                      )}
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="any"
+                        value={row.rate}
+                        onChange={(e) => handleRateChange(idx, e.target.value)}
+                        className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-right text-sm tabular-nums focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
+                      />
                     </td>
 
                     <td className="w-32 px-2 py-2.5 text-right">
-                      {prod ? (
-                        <input
-                          type="number"
-                          inputMode="decimal"
-                          min="0"
-                          step="any"
-                          value={row.amount}
-                          onChange={(e) => handleAmountChange(idx, e.target.value)}
-                          onKeyDown={(e) => {
-                            if (e.key === 'Enter' && idx === rows.length - 1) {
-                              e.preventDefault();
-                              addLine();
-                            }
-                          }}
-                          className="h-9 w-full rounded-lg border border-slate-200 bg-white px-2 text-right text-sm tabular-nums focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
-                        />
-                      ) : (
-                        <span className="text-slate-300">—</span>
-                      )}
+                      <input
+                        type="number"
+                        inputMode="decimal"
+                        min="0"
+                        step="any"
+                        value={row.amount}
+                        onChange={(e) => handleAmountChange(idx, e.target.value)}
+                        onKeyDown={(e) => {
+                          if (e.key === 'Enter' && idx === rows.length - 1) {
+                            e.preventDefault();
+                            addLine();
+                          }
+                        }}
+                        className="h-9 w-full rounded-lg border border-slate-200 bg-white px-3 text-right text-sm tabular-nums focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
+                      />
                     </td>
 
                     <td className="w-16 px-2 py-2.5 text-right tabular-nums text-slate-600">
@@ -802,7 +786,7 @@ export default function StockInwardPage() {
           </div>
           <div className="flex items-center justify-between border-t border-slate-200 pt-1.5 text-base font-semibold text-slate-900">
             <span>Bill Total</span>
-            <span className="tabular-nums">₹ {formatMoney(totals.billTotal)}</span>
+            <span className="tabular-nums">{formatMoney(totals.billTotal)}</span>
           </div>
         </div>
 
