@@ -4,6 +4,7 @@ import Shop from '../models/Shop.js';
 import Invoice from '../models/Invoice.js';
 import StockLedger from '../models/StockLedger.js';
 import SalesOrder from '../models/SalesOrder.js';
+import Principal from '../models/Principal.js';
 import { calculateInvoiceTotals, round2 } from '../utils/gstCalculator.js';
 
 /**
@@ -173,6 +174,11 @@ export const createInvoiceAtomic = async ({
       date: invDate,
     }));
     await StockLedger.insertMany(ledgerDocs);
+
+    // Increment Principal nextInvoiceNo if principalId is attached
+    if (principalId) {
+      await Principal.updateOne({ _id: principalId, companyId }, { $inc: { nextInvoiceNo: 1 } });
+    }
 
     // Mark SalesOrder converted if applicable
     if (salesOrderId) {

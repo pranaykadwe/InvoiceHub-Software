@@ -5,6 +5,7 @@ import Salesman from '../models/Salesman.js';
 import Beat from '../models/Beat.js';
 import Vehicle from '../models/Vehicle.js';
 import Shop from '../models/Shop.js';
+import { enrichPrincipals } from './principals.js';
 import { authenticate, requireCompanyScope } from '../middleware/auth.js';
 
 const router = express.Router();
@@ -105,7 +106,8 @@ registerCrud({
 registerCrud({
   path: '/principals',
   Model: Principal,
-  defaultSort: { name: 1 },
+  defaultSort: { code: 1, name: 1 },
+  enrichItems: enrichPrincipals,
 });
 
 registerCrud({
