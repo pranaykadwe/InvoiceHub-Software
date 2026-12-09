@@ -141,6 +141,7 @@ export default function App() {
             <Route path="stock-inward/new" element={<StockInwardPage />} />
             <Route path="stock-inward/all" element={<StockInwardAllPage />} />
             <Route path="stock-inward/received-summary" element={<StockReceivedSummaryPage />} />
+            <Route path="stock-inward/summary" element={<StockReceivedSummaryPage />} />
 
             {/* Analytics */}
             <Route path="analytics" element={<Navigate to="/analytics/overview" replace />} />

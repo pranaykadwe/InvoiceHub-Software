@@ -116,12 +116,12 @@ const SIDEBAR_ITEMS = [
     icon: Truck,
     matchPrefixes: ['/stock-inward'],
     children: [
-      { label: 'New Inward', to: '/stock-inward/new', matchExact: ['/stock-inward/new'] },
-      { label: 'Inward History', to: '/stock-inward', matchExact: ['/stock-inward', '/stock-inward/all'] },
+      { label: 'New Entry', to: '/stock-inward/new', matchExact: ['/stock-inward/new'] },
+      { label: 'All Entries', to: '/stock-inward', matchExact: ['/stock-inward', '/stock-inward/all'] },
       {
         label: 'Received Summary',
         to: '/stock-inward/received-summary',
-        matchExact: ['/stock-inward/received-summary'],
+        matchExact: ['/stock-inward/received-summary', '/stock-inward/summary'],
       },
     ],
   },
