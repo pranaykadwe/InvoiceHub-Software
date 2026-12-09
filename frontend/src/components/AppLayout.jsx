@@ -6,11 +6,13 @@ import {
   LogOut,
   Menu,
   Check,
-  Plus,
+  Building2,
   Bell,
   AlertTriangle,
   ClipboardList,
   Wallet,
+  User,
+  X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
@@ -25,8 +27,10 @@ export default function AppLayout() {
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [companyDropdownOpen, setCompanyDropdownOpen] = useState(false);
+  const [companySearch, setCompanySearch] = useState('');
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
+  const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
 
   const [notifications, setNotifications] = useState([]);
   const [readIds, setReadIds] = useState(() => new Set());
@@ -138,6 +142,17 @@ export default function AppLayout() {
   const companyInitials = getCompanyInitials(activeCompany?.name);
   const userInitial = user?.name?.trim()?.charAt(0)?.toUpperCase() || 'A';
 
+  const filteredCompanies = companies.filter((comp) => {
+    const q = companySearch.trim().toLowerCase();
+    if (!q) return true;
+    return (
+      (comp.name || '').toLowerCase().includes(q) ||
+      (comp.gstin || '').toLowerCase().includes(q)
+    );
+  });
+
+  const unreadBadgeText = unreadCount > 9 ? '9+' : String(unreadCount);
+
   return (
     <div className="min-h-screen flex bg-[#F8F9FA] text-slate-900">
       {/* Mobile Sidebar Backdrop */}
@@ -159,329 +174,432 @@ export default function AppLayout() {
 
       {/* Main Column */}
       <div className="flex-1 flex flex-col min-w-0">
-        {/* Sticky Top Header (h-[76px] border-b bg-white/95 backdrop-blur) */}
-        <header className="h-[76px] bg-white/95 backdrop-blur border-b border-slate-200/80 px-4 sm:px-8 flex items-center justify-between gap-4 sticky top-0 z-20 no-print">
-          {/* Left: Mobile Menu + Company Switcher Button */}
-          <div className="flex items-center gap-3 min-w-0">
+        {/* Sticky Top Header */}
+        <header className="no-print sticky top-0 z-20 border-b border-slate-200/80 bg-white/95 backdrop-blur supports-[backdrop-filter]:bg-white/80">
+          <div className="flex h-16 items-center gap-2 px-3 sm:h-[76px] sm:gap-4 sm:px-6">
+            {/* Mobile Sidebar Trigger */}
             <button
+              type="button"
               onClick={() => setSidebarOpen(true)}
-              className="lg:hidden p-2 rounded-lg text-slate-600 hover:bg-slate-100"
+              className="cursor-pointer rounded-xl p-2.5 text-slate-700 hover:bg-slate-100 lg:hidden"
               aria-label="Open menu"
             >
-              <Menu className="w-5 h-5" />
+              <Menu className="h-5 w-5" />
             </button>
 
-            <div className="relative" ref={companyRef}>
+            {/* Company Switcher & Popover Dropdown */}
+            <div className="relative min-w-0" ref={companyRef}>
               <button
                 type="button"
+                aria-label="Switch company"
+                aria-expanded={companyDropdownOpen}
                 onClick={() => setCompanyDropdownOpen((o) => !o)}
-                className="flex items-center gap-2.5 px-3 py-1.5 rounded-xl border border-slate-200/90 bg-white hover:bg-slate-50 transition-colors text-left shadow-[0_1px_2px_rgba(0,0,0,0.02)]"
+                className="flex min-w-0 cursor-pointer items-center gap-2.5 rounded-xl px-2 py-1.5 text-left transition-colors hover:bg-slate-50"
               >
-                <div className="w-8 h-8 rounded-lg bg-[#8B1D24] text-white flex items-center justify-center font-bold text-xs shrink-0">
+                <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-[#8B1D24]/10 text-sm font-bold text-[#8B1D24]">
                   {companyInitials}
                 </div>
                 <div className="min-w-0">
-                  <p className="text-sm font-semibold text-slate-900 truncate max-w-[140px] sm:max-w-[210px] leading-tight">
+                  <p className="max-w-[220px] truncate text-sm font-semibold leading-tight text-slate-900 xl:max-w-[280px]">
                     {activeCompany?.name || 'Select Company'}
                   </p>
-                  <p className="text-[11px] text-slate-500 font-mono truncate hidden sm:block mt-0.5">
+                  <p className="mt-0.5 truncate text-xs text-slate-500">
                     GSTIN: {activeCompany?.gstin || 'Not Set'}
                   </p>
                 </div>
-                <ChevronDown className="w-4 h-4 text-slate-400 shrink-0 ml-1" />
+                <ChevronDown className="ml-0.5 h-4 w-4 shrink-0 text-slate-400" />
               </button>
 
               {companyDropdownOpen && (
-                <div className="absolute left-0 mt-2 w-80 bg-white border border-slate-200 rounded-xl shadow-xl py-2 z-50">
-                  <div className="px-3.5 py-1.5 border-b border-slate-100">
-                    <p className="text-[11px] font-semibold uppercase tracking-wider text-slate-400">
-                      Switch Active Company
-                    </p>
-                  </div>
-                  <div className="max-h-64 overflow-y-auto py-1">
-                    {companies.map((comp) => {
-                      const isSelected = comp._id === activeCompany?._id;
-                      return (
-                        <button
-                          key={comp._id}
-                          onClick={() => {
-                            switchCompany(comp._id);
-                            setCompanyDropdownOpen(false);
-                          }}
-                          className={`w-full px-3.5 py-2.5 flex items-start justify-between gap-2 text-left hover:bg-slate-50 transition-colors ${
-                            isSelected ? 'bg-[#8B1D24]/5' : ''
-                          }`}
-                        >
-                          <div className="min-w-0">
-                            <p className="text-sm font-semibold text-slate-900 truncate">{comp.name}</p>
-                            <p className="text-xs text-slate-500 font-mono mt-0.5">{comp.gstin}</p>
-                            <p className="text-[11px] text-slate-400">
-                              State {comp.stateCode} · {comp.stateName}
-                            </p>
-                          </div>
-                          {isSelected && <Check className="w-4 h-4 text-[#8B1D24] mt-1 shrink-0" />}
-                        </button>
-                      );
-                    })}
-                  </div>
-                  <div className="border-t border-slate-100 pt-1.5 px-2">
-                    <button
-                      onClick={() => {
-                        setCompanyDropdownOpen(false);
-                        navigate('/company');
-                      }}
-                      className="w-full text-left px-2.5 py-1.5 rounded-lg text-xs font-medium text-[#8B1D24] hover:bg-[#8B1D24]/5 flex items-center gap-1.5"
-                    >
-                      <Plus className="w-3.5 h-3.5" />
-                      Manage / Add GSTIN Companies
-                    </button>
-                  </div>
-                </div>
-              )}
-            </div>
-          </div>
-
-          {/* Center: Global Search Bar (max-w-xl h-11 rounded-xl) with ⌘K badge */}
-          <div className="hidden md:block flex-1 max-w-xl relative" ref={searchRef}>
-            <div className="relative flex items-center">
-              <Search className="w-4 h-4 text-slate-400 absolute left-3.5 pointer-events-none" />
-              <input
-                ref={searchInputRef}
-                type="text"
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                onFocus={() => searchResults && setSearchOpen(true)}
-                placeholder="Search invoices, shops, products…"
-                className="w-full h-11 pl-10 pr-14 text-sm bg-slate-50/80 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15 focus:border-[#8B1D24] focus:bg-white transition-all"
-              />
-              <kbd className="absolute right-3 px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 bg-white border border-slate-200 rounded-md shadow-[0_1px_0_rgba(0,0,0,0.03)]">
-                ⌘K
-              </kbd>
-            </div>
-
-            {searchOpen && searchResults && (
-              <div className="absolute left-0 right-0 mt-2 bg-white border border-slate-200 rounded-xl shadow-xl p-2 z-50 max-h-80 overflow-y-auto">
-                {searchResults.invoices?.length === 0 &&
-                searchResults.shops?.length === 0 &&
-                searchResults.products?.length === 0 ? (
-                  <p className="text-xs text-slate-500 p-3 text-center">
-                    No matching records in {activeCompany?.name}
-                  </p>
-                ) : (
-                  <div className="space-y-2">
-                    {searchResults.invoices?.length > 0 && (
-                      <div>
-                        <p className="text-[10px] font-semibold uppercase text-slate-400 px-2 py-1">Invoices</p>
-                        {searchResults.invoices.map((inv) => (
-                          <button
-                            key={inv._id}
-                            onClick={() => {
-                              setSearchOpen(false);
-                              navigate(`/invoices?search=${encodeURIComponent(inv.invoiceNumber)}`);
-                            }}
-                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-50 text-left text-xs"
-                          >
-                            <div>
-                              <span className="font-semibold text-slate-900">{inv.invoiceNumber}</span>
-                              <span className="text-slate-500 ml-2">{inv.shopName}</span>
-                            </div>
-                            <span className="font-medium text-slate-700 tabular-nums">
-                              {formatINR(inv.grandTotal)}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {searchResults.shops?.length > 0 && (
-                      <div>
-                        <p className="text-[10px] font-semibold uppercase text-slate-400 px-2 py-1">Shops</p>
-                        {searchResults.shops.map((shop) => (
-                          <button
-                            key={shop._id}
-                            onClick={() => {
-                              setSearchOpen(false);
-                              navigate('/shops');
-                            }}
-                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-50 text-left text-xs"
-                          >
-                            <span className="font-medium text-slate-900">{shop.name}</span>
-                            <span className="text-slate-500 tabular-nums">
-                              Bal: {formatINR(shop.currentBalance)}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                    {searchResults.products?.length > 0 && (
-                      <div>
-                        <p className="text-[10px] font-semibold uppercase text-slate-400 px-2 py-1">Products</p>
-                        {searchResults.products.map((prod) => (
-                          <button
-                            key={prod._id}
-                            onClick={() => {
-                              setSearchOpen(false);
-                              navigate('/stock');
-                            }}
-                            className="w-full flex items-center justify-between px-2.5 py-1.5 rounded-lg hover:bg-slate-50 text-left text-xs"
-                          >
-                            <div>
-                              <span className="font-medium text-slate-900">{prod.name}</span>
-                              <span className="text-slate-400 ml-1.5 font-mono">{prod.sku}</span>
-                            </div>
-                            <span className="text-slate-600 tabular-nums">Stock: {prod.stockQty}</span>
-                          </button>
-                        ))}
-                      </div>
-                    )}
-                  </div>
-                )}
-              </div>
-            )}
-          </div>
-
-          {/* Right: Notification Bell + User Account Menu */}
-          <div className="flex items-center gap-3">
-            {/* Notification Bell Icon & Dropdown */}
-            <div className="relative" ref={notifRef}>
-              <button
-                type="button"
-                onClick={() => {
-                  setNotifOpen((o) => !o);
-                  fetchNotifications();
-                }}
-                aria-label="Notifications"
-                className="relative p-2.5 rounded-xl border border-slate-200 bg-slate-50/70 hover:bg-slate-100 text-slate-700 transition-colors"
-              >
-                <Bell className="w-[18px] h-[18px]" />
-                {unreadCount > 0 && (
-                  <span className="absolute -top-1.5 -right-1.5 min-w-[18px] h-[18px] px-1 rounded-full bg-[#8B1D24] text-white text-[10px] font-bold flex items-center justify-center shadow-sm tabular-nums">
-                    {unreadCount > 99 ? '99+' : unreadCount}
-                  </span>
-                )}
-              </button>
-
-              {notifOpen && (
-                <div className="absolute right-0 mt-2 w-80 rounded-xl shadow-xl border border-slate-200 bg-white overflow-hidden z-50">
-                  <div className="px-4 py-3 border-b border-slate-100 flex items-center justify-between">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-bold text-slate-900">Notifications</span>
-                      {unreadCount > 0 && (
-                        <span className="px-1.5 py-0.5 rounded-full bg-[#8B1D24]/10 text-[#8B1D24] text-[10px] font-semibold tabular-nums">
-                          {unreadCount} new
-                        </span>
-                      )}
+                <div className="absolute left-0 z-40 mt-2 w-[min(92vw,360px)] overflow-hidden rounded-xl border border-slate-200 bg-white shadow-lg">
+                  {/* Top Search Box */}
+                  <div className="border-b border-slate-100 p-2">
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                      <input
+                        type="text"
+                        value={companySearch}
+                        onChange={(e) => setCompanySearch(e.target.value)}
+                        placeholder="Search company…"
+                        className="h-9 w-full rounded-lg bg-slate-50 pl-9 pr-3 text-sm text-slate-900 placeholder:text-slate-400 focus:bg-white focus:outline-none focus:ring-1 focus:ring-[#8B1D24]/40"
+                      />
                     </div>
-                    {notifications.length > 0 && (
-                      <button
-                        type="button"
-                        onClick={markAllAsRead}
-                        className="text-[11px] font-semibold text-[#8B1D24] hover:underline"
-                      >
-                        Mark all as read
-                      </button>
-                    )}
                   </div>
 
-                  <div className="max-h-80 overflow-y-auto divide-y divide-slate-100">
-                    {notifications.length === 0 ? (
-                      <div className="px-4 py-8 text-center">
-                        <Bell className="w-6 h-6 text-slate-300 mx-auto mb-2" />
-                        <p className="text-xs font-medium text-slate-500">
-                          You&apos;re all caught up — no new alerts
-                        </p>
-                      </div>
+                  {/* Company List */}
+                  <div className="max-h-80 overflow-y-auto py-1">
+                    {filteredCompanies.length === 0 ? (
+                      <p className="px-3 py-4 text-center text-xs text-slate-500">
+                        No matching companies
+                      </p>
                     ) : (
-                      notifications.map((notif) => {
-                        const isUnread = !readIds.has(notif.id);
-                        const isLowStock = notif.category === 'LOW_STOCK';
-                        const isOrder = notif.category === 'PENDING_ORDER';
-
-                        const Icon = isLowStock
-                          ? AlertTriangle
-                          : isOrder
-                          ? ClipboardList
-                          : Wallet;
-
-                        const badgeCls = isLowStock
-                          ? 'bg-amber-50 text-amber-700 border-amber-200'
-                          : isOrder
-                          ? 'bg-blue-50 text-blue-700 border-blue-200'
-                          : 'bg-rose-50 text-[#8B1D24] border-rose-200';
-
+                      filteredCompanies.map((comp) => {
+                        const isSelected = comp._id === activeCompany?._id;
                         return (
                           <button
-                            key={notif.id}
+                            key={comp._id}
                             type="button"
-                            onClick={() => handleNotificationClick(notif)}
-                            className={`w-full px-4 py-3 text-left hover:bg-slate-50 transition-colors flex items-start gap-3 ${
-                              isUnread ? 'bg-[#8B1D24]/[0.02]' : ''
+                            onClick={() => {
+                              switchCompany(comp._id);
+                              setCompanySearch('');
+                              setCompanyDropdownOpen(false);
+                            }}
+                            className={`flex w-full cursor-pointer items-center justify-between gap-2.5 px-3 py-2 text-left transition-colors hover:bg-slate-50 ${
+                              isSelected ? 'bg-red-50/40' : ''
                             }`}
                           >
-                            <div
-                              className={`w-8 h-8 rounded-lg border flex items-center justify-center shrink-0 mt-0.5 ${badgeCls}`}
-                            >
-                              <Icon className="w-3.5 h-3.5" />
-                            </div>
-                            <div className="flex-1 min-w-0">
-                              <div className="flex items-center justify-between gap-2">
-                                <p className="text-xs font-semibold text-slate-900 truncate">
-                                  {notif.title}
+                            <div className="flex min-w-0 items-center gap-2.5">
+                              <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-[#8B1D24]/10 text-xs font-bold text-[#8B1D24]">
+                                {getCompanyInitials(comp.name)}
+                              </span>
+                              <div className="min-w-0">
+                                <p className="truncate text-sm font-medium text-slate-800">
+                                  {comp.name}
                                 </p>
-                                {isUnread && (
-                                  <span className="w-2 h-2 rounded-full bg-[#8B1D24] shrink-0" />
-                                )}
+                                <p className="truncate text-xs text-slate-500">
+                                  {comp.gstin || 'No GSTIN'}
+                                </p>
                               </div>
-                              <p className="text-[11px] text-slate-600 mt-0.5 leading-snug">
-                                {notif.message}
-                              </p>
-                              <p className="text-[10px] text-slate-400 mt-1">
-                                {formatDate(notif.timestamp)}
-                              </p>
                             </div>
+                            {isSelected && <Check className="h-4 w-4 shrink-0 text-[#8B1D24]" />}
                           </button>
                         );
                       })
                     )}
                   </div>
+
+                  {/* Footer Action */}
+                  <div className="border-t border-slate-100 p-2">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCompanySearch('');
+                        setCompanyDropdownOpen(false);
+                        navigate('/companies');
+                      }}
+                      className="flex w-full cursor-pointer items-center justify-center gap-2 rounded-lg px-3 py-2 text-sm font-medium text-[#8B1D24] transition-colors hover:bg-red-50/70"
+                    >
+                      <Building2 className="h-4 w-4" />
+                      View all companies
+                    </button>
+                  </div>
                 </div>
               )}
             </div>
 
-            {/* User Account Menu */}
-            <div className="relative" ref={profileRef}>
+            {/* Center: Global Search */}
+            <div className="flex flex-1 justify-center" ref={searchRef}>
+              <div className="relative hidden w-full max-w-xl md:block">
+                <Search className="pointer-events-none absolute left-3.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  onFocus={() => searchResults && setSearchOpen(true)}
+                  placeholder="Search invoices, shops, products…"
+                  className="h-11 w-full rounded-xl border border-slate-200 bg-white pl-11 pr-14 text-sm text-slate-900 placeholder:text-slate-400 transition-colors focus:border-[#8B1D24] focus:outline-none focus:ring-2 focus:ring-[#8B1D24]/15"
+                />
+                <kbd className="pointer-events-none absolute right-3 top-1/2 hidden -translate-y-1/2 rounded-md border border-slate-200 bg-slate-50 px-1.5 py-0.5 text-[11px] font-semibold text-slate-400 lg:block">
+                  ⌘K
+                </kbd>
+
+                {searchOpen && searchResults && (
+                  <div className="absolute left-0 right-0 z-50 mt-2 max-h-80 overflow-y-auto rounded-xl border border-slate-200 bg-white p-2 shadow-xl">
+                    {searchResults.invoices?.length === 0 &&
+                    searchResults.shops?.length === 0 &&
+                    searchResults.products?.length === 0 ? (
+                      <p className="p-3 text-center text-xs text-slate-500">
+                        No matching records in {activeCompany?.name}
+                      </p>
+                    ) : (
+                      <div className="space-y-2">
+                        {searchResults.invoices?.length > 0 && (
+                          <div>
+                            <p className="px-2 py-1 text-[10px] font-semibold uppercase text-slate-400">
+                              Invoices
+                            </p>
+                            {searchResults.invoices.map((inv) => (
+                              <button
+                                key={inv._id}
+                                type="button"
+                                onClick={() => {
+                                  setSearchOpen(false);
+                                  navigate(`/invoices?search=${encodeURIComponent(inv.invoiceNumber)}`);
+                                }}
+                                className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-slate-50"
+                              >
+                                <div>
+                                  <span className="font-semibold text-slate-900">{inv.invoiceNumber}</span>
+                                  <span className="ml-2 text-slate-500">{inv.shopName}</span>
+                                </div>
+                                <span className="font-medium tabular-nums text-slate-700">
+                                  {formatINR(inv.grandTotal)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {searchResults.shops?.length > 0 && (
+                          <div>
+                            <p className="px-2 py-1 text-[10px] font-semibold uppercase text-slate-400">
+                              Shops
+                            </p>
+                            {searchResults.shops.map((shop) => (
+                              <button
+                                key={shop._id}
+                                type="button"
+                                onClick={() => {
+                                  setSearchOpen(false);
+                                  navigate('/clients');
+                                }}
+                                className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-slate-50"
+                              >
+                                <span className="font-medium text-slate-900">{shop.name}</span>
+                                <span className="tabular-nums text-slate-500">
+                                  Bal: {formatINR(shop.currentBalance)}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                        {searchResults.products?.length > 0 && (
+                          <div>
+                            <p className="px-2 py-1 text-[10px] font-semibold uppercase text-slate-400">
+                              Products
+                            </p>
+                            {searchResults.products.map((prod) => (
+                              <button
+                                key={prod._id}
+                                type="button"
+                                onClick={() => {
+                                  setSearchOpen(false);
+                                  navigate('/stock');
+                                }}
+                                className="flex w-full cursor-pointer items-center justify-between rounded-lg px-2.5 py-1.5 text-left text-xs hover:bg-slate-50"
+                              >
+                                <div>
+                                  <span className="font-medium text-slate-900">{prod.name}</span>
+                                  <span className="ml-1.5 font-mono text-slate-400">{prod.sku}</span>
+                                </div>
+                                <span className="tabular-nums text-slate-600">
+                                  Stock: {prod.stockQty}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </div>
+                    )}
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* Right: Mobile Search Trigger + Notifications + Account Menu */}
+            <div className="flex shrink-0 items-center gap-2 sm:gap-3">
+              {/* Mobile Search Trigger */}
               <button
-                onClick={() => setProfileMenuOpen((o) => !o)}
-                className="flex items-center gap-2.5 pl-1.5 pr-2.5 py-1.5 rounded-xl hover:bg-slate-100 transition-colors"
+                type="button"
+                aria-label="Search"
+                onClick={() => {
+                  setMobileSearchOpen((prev) => !prev);
+                  setTimeout(() => searchInputRef.current?.focus(), 50);
+                }}
+                className="cursor-pointer rounded-xl p-2.5 text-slate-700 hover:bg-slate-100 md:hidden"
               >
-                <div className="w-9 h-9 rounded-full bg-[#12161f] text-white flex items-center justify-center text-xs font-bold shrink-0">
-                  {userInitial}
-                </div>
-                <div className="hidden sm:block text-left">
-                  <p className="text-xs font-semibold text-slate-900 leading-tight">{user?.name || 'Admin User'}</p>
-                  <p className="text-[11px] text-slate-500 capitalize">
-                    {user?.role === 'admin' ? 'Admin' : user?.role || 'Admin'}
-                  </p>
-                </div>
-                <ChevronDown className="w-4 h-4 text-slate-400" />
+                <Search className="h-[22px] w-[22px]" />
               </button>
 
-              {profileMenuOpen && (
-                <div className="absolute right-0 mt-2 w-56 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-50">
-                  <div className="px-4 py-2 border-b border-slate-100">
-                    <p className="text-sm font-semibold text-slate-900">{user?.name}</p>
-                    <p className="text-xs text-slate-500 truncate">{user?.email}</p>
+              {/* Notifications Button */}
+              <div className="relative" ref={notifRef}>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setNotifOpen((o) => !o);
+                    fetchNotifications();
+                  }}
+                  aria-label="Notifications"
+                  className="relative cursor-pointer rounded-xl p-2.5 text-slate-700 transition-colors hover:bg-slate-100"
+                >
+                  <Bell className="h-[22px] w-[22px]" />
+                  {unreadCount > 0 && (
+                    <span className="absolute right-1 top-1 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-[#8B1D24] px-1 text-[10px] font-bold text-white ring-2 ring-white tabular-nums">
+                      {unreadBadgeText}
+                    </span>
+                  )}
+                </button>
+
+                {notifOpen && (
+                  <div className="absolute right-0 z-50 mt-2 w-80 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                    <div className="flex items-center justify-between border-b border-slate-100 px-4 py-3">
+                      <div className="flex items-center gap-2">
+                        <span className="text-xs font-bold text-slate-900">Notifications</span>
+                        {unreadCount > 0 && (
+                          <span className="rounded-full bg-[#8B1D24]/10 px-1.5 py-0.5 text-[10px] font-semibold tabular-nums text-[#8B1D24]">
+                            {unreadCount} new
+                          </span>
+                        )}
+                      </div>
+                      {notifications.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={markAllAsRead}
+                          className="cursor-pointer text-[11px] font-semibold text-[#8B1D24] hover:underline"
+                        >
+                          Mark all as read
+                        </button>
+                      )}
+                    </div>
+
+                    <div className="max-h-80 divide-y divide-slate-100 overflow-y-auto">
+                      {notifications.length === 0 ? (
+                        <div className="px-4 py-8 text-center">
+                          <Bell className="mx-auto mb-2 h-6 w-6 text-slate-300" />
+                          <p className="text-xs font-medium text-slate-500">
+                            You&apos;re all caught up — no new alerts
+                          </p>
+                        </div>
+                      ) : (
+                        notifications.map((notif) => {
+                          const isUnread = !readIds.has(notif.id);
+                          const isLowStock = notif.category === 'LOW_STOCK';
+                          const isOrder = notif.category === 'PENDING_ORDER';
+
+                          const Icon = isLowStock
+                            ? AlertTriangle
+                            : isOrder
+                            ? ClipboardList
+                            : Wallet;
+
+                          const badgeCls = isLowStock
+                            ? 'bg-amber-50 text-amber-700 border-amber-200'
+                            : isOrder
+                            ? 'bg-blue-50 text-blue-700 border-blue-200'
+                            : 'bg-rose-50 text-[#8B1D24] border-rose-200';
+
+                          return (
+                            <button
+                              key={notif.id}
+                              type="button"
+                              onClick={() => handleNotificationClick(notif)}
+                              className={`flex w-full cursor-pointer items-start gap-3 px-4 py-3 text-left transition-colors hover:bg-slate-50 ${
+                                isUnread ? 'bg-[#8B1D24]/[0.02]' : ''
+                              }`}
+                            >
+                              <div
+                                className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border ${badgeCls}`}
+                              >
+                                <Icon className="h-3.5 w-3.5" />
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center justify-between gap-2">
+                                  <p className="truncate text-xs font-semibold text-slate-900">
+                                    {notif.title}
+                                  </p>
+                                  {isUnread && (
+                                    <span className="h-2 w-2 shrink-0 rounded-full bg-[#8B1D24]" />
+                                  )}
+                                </div>
+                                <p className="mt-0.5 text-[11px] leading-snug text-slate-600">
+                                  {notif.message}
+                                </p>
+                                <p className="mt-1 text-[10px] text-slate-400">
+                                  {formatDate(notif.timestamp)}
+                                </p>
+                              </div>
+                            </button>
+                          );
+                        })
+                      )}
+                    </div>
                   </div>
-                  <button
-                    onClick={handleLogout}
-                    className="w-full px-4 py-2 text-left text-sm text-[#8B1D24] hover:bg-rose-50 flex items-center gap-2 font-medium"
-                  >
-                    <LogOut className="w-4 h-4" />
-                    Logout
-                  </button>
-                </div>
-              )}
+                )}
+              </div>
+
+              {/* Vertical Divider */}
+              <div className="hidden h-8 w-px bg-slate-200 sm:block" />
+
+              {/* Account Menu */}
+              <div className="relative" ref={profileRef}>
+                <button
+                  type="button"
+                  aria-label="Account menu"
+                  aria-expanded={profileMenuOpen}
+                  onClick={() => setProfileMenuOpen((o) => !o)}
+                  className="flex cursor-pointer items-center gap-2.5 rounded-xl py-1.5 pl-1 pr-2 transition-colors hover:bg-slate-100"
+                >
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-800 text-sm font-semibold text-white">
+                    {userInitial}
+                  </div>
+                  <div className="hidden text-left sm:block">
+                    <p className="text-sm font-semibold leading-tight text-slate-900">
+                      {user?.name || 'Admin User'}
+                    </p>
+                    <p className="text-xs capitalize text-slate-500">
+                      {user?.role === 'admin' ? 'Admin' : user?.role || 'Admin'}
+                    </p>
+                  </div>
+                  <ChevronDown className="h-4 w-4 text-slate-400" />
+                </button>
+
+                {profileMenuOpen && (
+                  <div className="absolute right-0 z-50 mt-2 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl">
+                    <div className="border-b border-slate-100 px-4 py-2.5">
+                      <p className="text-sm font-semibold text-slate-900">{user?.name}</p>
+                      <p className="truncate text-xs text-slate-500">{user?.email}</p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setProfileMenuOpen(false);
+                        navigate('/companies');
+                      }}
+                      className="flex w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50"
+                    >
+                      <User className="h-4 w-4 text-slate-400" />
+                      Company &amp; Profile
+                    </button>
+                    <button
+                      type="button"
+                      onClick={handleLogout}
+                      className="flex w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-sm font-medium text-[#8B1D24] hover:bg-rose-50"
+                    >
+                      <LogOut className="h-4 w-4" />
+                      Logout
+                    </button>
+                  </div>
+                )}
+              </div>
             </div>
           </div>
+
+          {/* Mobile Search Bar Drawer */}
+          {mobileSearchOpen && (
+            <div className="border-t border-slate-100 bg-white px-3 py-2.5 md:hidden">
+              <div className="relative flex items-center gap-2">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="Search invoices, shops, products…"
+                  className="h-10 w-full rounded-xl border border-slate-200 bg-slate-50 pl-9 pr-9 text-sm text-slate-900 focus:border-[#8B1D24] focus:bg-white focus:outline-none"
+                />
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileSearchOpen(false);
+                    setSearchQuery('');
+                  }}
+                  aria-label="Close search"
+                  className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 text-slate-400 hover:text-slate-700"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+            </div>
+          )}
         </header>
 
         {/* Page Content */}
