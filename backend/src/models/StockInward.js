@@ -40,6 +40,8 @@ const stockInwardSchema = new mongoose.Schema(
     totalTax: { type: Number, default: 0 },
     totalAmount: { type: Number, default: 0 },
     remarks: { type: String, default: '' },
+    createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
+    enteredByName: { type: String, default: '' },
   },
   { timestamps: true }
 );

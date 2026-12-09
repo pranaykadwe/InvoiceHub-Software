@@ -1,4 +1,5 @@
 import express from 'express';
+import mongoose from 'mongoose';
 import StockInward from '../models/StockInward.js';
 import Product from '../models/Product.js';
 import Principal from '../models/Principal.js';
@@ -13,11 +14,15 @@ router.use(authenticate, requireCompanyScope);
 // GET /api/stock-inward
 router.get('/', async (req, res, next) => {
   try {
-    const { startDate, endDate, principalId, search } = req.query;
+    const { startDate, endDate, principalId, productId, search } = req.query;
     const query = { companyId: req.companyId };
 
-    if (principalId) {
+    if (principalId && mongoose.Types.ObjectId.isValid(principalId)) {
       query.principalId = principalId;
+    }
+
+    if (productId && mongoose.Types.ObjectId.isValid(productId)) {
+      query['items.productId'] = productId;
     }
 
     if (startDate || endDate) {
@@ -46,6 +51,7 @@ router.get('/', async (req, res, next) => {
 
     const entries = await StockInward.find(query)
       .populate('principalId', 'name code')
+      .populate('createdBy', 'name fullName email')
       .sort({ inwardDate: -1, createdAt: -1 });
 
     res.json({ entries });
@@ -358,19 +364,61 @@ router.post('/', async (req, res, next) => {
       totalTax,
       totalAmount,
       remarks: remarks || '',
+      createdBy: req.user?._id || null,
+      enteredByName: req.user?.name || req.user?.fullName || '',
     });
 
     await StockLedger.insertMany(
       ledgerPayloads.map((l) => ({ ...l, referenceId: inwardEntry._id }))
     );
 
-    const populated = await StockInward.findById(inwardEntry._id).populate('principalId', 'name code');
+    const populated = await StockInward.findById(inwardEntry._id)
+      .populate('principalId', 'name code')
+      .populate('createdBy', 'name fullName email');
     res.status(201).json({ entry: populated });
   } catch (err) {
     // Compensating rollback if anything fails midway
     for (const u of updatedProducts) {
       await Product.updateOne({ _id: u.productId, companyId: req.companyId }, { $inc: { stockQty: -u.qty } });
     }
+    next(err);
+  }
+});
+
+// DELETE /api/stock-inward/:id — safely reverse added stock & delete entry
+router.delete('/:id', async (req, res, next) => {
+  try {
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
+      return res.status(400).json({ message: 'Invalid stock inward ID' });
+    }
+
+    const entry = await StockInward.findOne({
+      _id: req.params.id,
+      companyId: req.companyId,
+    });
+    if (!entry) {
+      return res.status(404).json({ message: 'Stock inward entry not found' });
+    }
+
+    for (const item of entry.items || []) {
+      const prod = await Product.findOne({ _id: item.productId, companyId: req.companyId });
+      if (prod) {
+        const nextQty = Math.max(0, Number(prod.stockQty || 0) - Number(item.totalUnits || 0));
+        await Product.updateOne(
+          { _id: prod._id, companyId: req.companyId },
+          { $set: { stockQty: nextQty } }
+        );
+      }
+    }
+
+    await StockLedger.deleteMany({
+      companyId: req.companyId,
+      referenceId: entry._id,
+    });
+    await StockInward.deleteOne({ _id: entry._id, companyId: req.companyId });
+
+    res.json({ message: 'Stock inward entry reversed and deleted', deletedId: entry._id });
+  } catch (err) {
     next(err);
   }
 });
