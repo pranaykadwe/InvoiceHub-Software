@@ -18,10 +18,12 @@ const MODE_MAP = {
   Bank: 'Bank',
 };
 
-// GET /api/credit
+// GET /api/credit (supports optional ?search=, ?salesmanId=, ?_company=)
 router.get('/', async (req, res, next) => {
   try {
     const companyId = req.companyId;
+    const { search = '', salesmanId: filterSalesmanId = '' } = req.query;
+
     const [shops, openInvoices, salesmen] = await Promise.all([
       Shop.find({ companyId, isActive: true })
         .populate({
@@ -33,7 +35,7 @@ router.get('/', async (req, res, next) => {
       Invoice.find({
         companyId,
         balanceDue: { $gt: 0 },
-        status: { $in: ['UNPAID', 'PARTIAL', 'OVERDUE'] },
+        status: { $in: ['UNPAID', 'PENDING', 'PARTIAL', 'OVERDUE'] },
       })
         .populate('salesmanId', 'name')
         .select(
@@ -45,6 +47,7 @@ router.get('/', async (req, res, next) => {
 
     const invoicesByShop = new Map();
     for (const inv of openInvoices) {
+      if (!inv.shopId) continue;
       const sid = inv.shopId.toString();
       if (!invoicesByShop.has(sid)) invoicesByShop.set(sid, []);
       invoicesByShop.get(sid).push(inv);
@@ -52,11 +55,11 @@ router.get('/', async (req, res, next) => {
 
     const nowMs = Date.now();
     let totalOutstanding = 0;
-    let shopsOwing = 0;
-    let overCreditLimit = 0;
-    let owingOver30Days = 0;
+    let shopsOwingCount = 0;
+    let overLimitCount = 0;
+    let over30DaysCount = 0;
 
-    const ledger = [];
+    let ledger = [];
 
     for (const shop of shops) {
       const pending = invoicesByShop.get(shop._id.toString()) || [];
@@ -67,46 +70,75 @@ router.get('/', async (req, res, next) => {
       const oldestAgeDays = oldest
         ? Math.max(0, Math.floor((nowMs - new Date(oldest.invoiceDate).getTime()) / (1000 * 60 * 60 * 24)))
         : 0;
-      const isOverLimit = Number(shop.creditLimit || 0) > 0 && outstanding > Number(shop.creditLimit);
+      const creditLimit = Number(shop.creditLimit || 0);
+      const isOverLimit = creditLimit > 0 && outstanding > creditLimit;
       const isOver30Days = oldestAgeDays > 30;
 
       const beatSalesman = shop.beatId?.assignedSalesmanId || null;
       const fallbackInvSalesman = pending.find((i) => i.salesmanId)?.salesmanId || null;
       const resolvedSalesman = beatSalesman || fallbackInvSalesman;
+      const resolvedSalesmanId = resolvedSalesman?._id?.toString() || 'UNASSIGNED';
+      const resolvedSalesmanName = resolvedSalesman?.name || 'Unassigned';
 
       totalOutstanding = round2(totalOutstanding + outstanding);
-      shopsOwing += 1;
-      if (isOverLimit) overCreditLimit += 1;
-      if (isOver30Days) owingOver30Days += 1;
+      shopsOwingCount += 1;
+      if (isOverLimit) overLimitCount += 1;
+      if (isOver30Days) over30DaysCount += 1;
 
       ledger.push({
         _id: shop._id,
+        shopId: shop._id,
         name: shop.name,
+        shopName: shop.name,
         partyCode: shop.partyCode || '',
         phone: shop.phone || '',
         gstin: shop.gstin || '',
         beatName: shop.beatId?.name || 'Direct',
-        salesmanId: resolvedSalesman?._id?.toString() || 'UNASSIGNED',
-        salesmanName: resolvedSalesman?.name || 'Unassigned',
-        creditLimit: Number(shop.creditLimit || 0),
+        salesmanId: resolvedSalesmanId,
+        salesmanName: resolvedSalesmanName,
+        creditLimit,
         outstanding,
+        outstandingAmount: outstanding,
         unpaidBillsCount: pending.length,
         oldestBillDate: oldest?.invoiceDate || null,
         oldestAgeDays,
+        oldestBillDays: oldestAgeDays,
         isOverLimit,
         isOver30Days,
         pendingInvoices: pending,
+        bills: pending,
       });
+    }
+
+    if (filterSalesmanId && filterSalesmanId !== 'ALL') {
+      ledger = ledger.filter((s) => s.salesmanId === filterSalesmanId);
+    }
+
+    if (search && search.trim()) {
+      const q = search.trim().toLowerCase();
+      ledger = ledger.filter(
+        (s) =>
+          (s.shopName || '').toLowerCase().includes(q) ||
+          (s.partyCode || '').toLowerCase().includes(q) ||
+          (s.phone || '').toLowerCase().includes(q)
+      );
     }
 
     ledger.sort((a, b) => b.outstanding - a.outstanding);
 
     res.json({
+      totalOutstanding,
+      shopsOwingCount,
+      overLimitCount,
+      over30DaysCount,
       kpis: {
         totalOutstanding,
-        shopsOwing,
-        overCreditLimit,
-        owingOver30Days,
+        shopsOwing: shopsOwingCount,
+        shopsOwingCount,
+        overCreditLimit: overLimitCount,
+        overLimitCount,
+        owingOver30Days: over30DaysCount,
+        over30DaysCount,
       },
       shops: ledger,
       salesmen,
@@ -121,7 +153,7 @@ router.post('/:shopId/receive-payment', async (req, res, next) => {
   try {
     const companyId = req.companyId;
     const { shopId } = req.params;
-    const { amount, mode = 'Cash', paymentDate, notes = '' } = req.body;
+    const { amount, mode = 'Cash', date, paymentDate, notes = '' } = req.body;
 
     const payTotal = round2(Number(amount));
     const resolvedMode = MODE_MAP[mode];
@@ -143,7 +175,7 @@ router.post('/:shopId/receive-payment', async (req, res, next) => {
       companyId,
       shopId: shop._id,
       balanceDue: { $gt: 0 },
-      status: { $in: ['UNPAID', 'PARTIAL', 'OVERDUE'] },
+      status: { $in: ['UNPAID', 'PENDING', 'PARTIAL', 'OVERDUE'] },
     }).sort({ invoiceDate: 1, createdAt: 1 });
 
     if (openInvoices.length === 0) {
@@ -159,7 +191,7 @@ router.post('/:shopId/receive-payment', async (req, res, next) => {
 
     let remaining = payTotal;
     let payCount = await Payment.countDocuments({ companyId });
-    const payDateObj = paymentDate ? new Date(paymentDate) : new Date();
+    const payDateObj = paymentDate || date ? new Date(paymentDate || date) : new Date();
     const clearedBills = [];
     const receipts = [];
 

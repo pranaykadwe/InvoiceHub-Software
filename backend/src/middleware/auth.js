@@ -32,7 +32,8 @@ export const authenticate = async (req, res, next) => {
  */
 export const requireCompanyScope = async (req, res, next) => {
   try {
-    const requestedCompanyId = req.headers['x-company-id'] || req.user.companyId?.toString();
+    const requestedCompanyId =
+      req.headers['x-company-id'] || req.query?._company || req.user.companyId?.toString();
     if (!requestedCompanyId) {
       return res.status(400).json({ message: 'Active company ID (x-company-id) is required' });
     }

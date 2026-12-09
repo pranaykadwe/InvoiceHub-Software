@@ -50,27 +50,40 @@ export default function CreditPage() {
 
   const loadCredit = useCallback(async () => {
     setLoading(true);
-    try {
-      const { data } = await api.get('/credit');
-      setKpis(
-        data.kpis || {
-          totalOutstanding: 0,
-          shopsOwing: 0,
-          overCreditLimit: 0,
-          owingOver30Days: 0,
+    const params = activeCompany?._id ? { _company: activeCompany._id } : undefined;
+
+    for (let attempt = 0; attempt < 5; attempt += 1) {
+      try {
+        const { data } = await api.get('/credit', { params });
+        setKpis(
+          data?.kpis || {
+            totalOutstanding: data?.totalOutstanding || 0,
+            shopsOwing: data?.shopsOwingCount || 0,
+            overCreditLimit: data?.overLimitCount || 0,
+            owingOver30Days: data?.over30DaysCount || 0,
+          }
+        );
+        setShops(data?.shops || []);
+        setSalesmen(data?.salesmen || []);
+        setBanner((prev) => (prev?.type === 'error' ? null : prev));
+        setLoading(false);
+        return;
+      } catch (err) {
+        const status = err.response?.status;
+        const isTransient = !status || status >= 500;
+        if (isTransient && attempt < 4) {
+          await new Promise((r) => setTimeout(r, 900));
+          continue;
         }
-      );
-      setShops(data.shops || []);
-      setSalesmen(data.salesmen || []);
-    } catch (err) {
-      console.error(err);
-      setBanner({
-        type: 'error',
-        text: err.response?.data?.message || 'Failed to load credit ledger.',
-      });
-    } finally {
-      setLoading(false);
+        console.error(err);
+        setShops([]);
+        setBanner({
+          type: 'error',
+          text: err.response?.data?.message || 'Failed to load credit ledger.',
+        });
+      }
     }
+    setLoading(false);
   }, [activeCompany?._id]);
 
   useEffect(() => {
