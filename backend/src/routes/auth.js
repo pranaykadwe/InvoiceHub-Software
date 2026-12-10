@@ -71,6 +71,7 @@ async function createAndDispatchOtp({ phone = '', email = '', channel = 'phone',
   console.log(`[OTP] Phone: ${phone} -> OTP: ${otpCode}`);
 
   const fast2smsKey = (process.env.FAST2SMS_API_KEY || '').trim();
+  const fallbackMessage = 'SMS gateway unavailable — using local test OTP';
   if (fast2smsKey) {
     try {
       const smsRes = await fetch('https://www.fast2sms.com/dev/bulkV2', {
@@ -90,31 +91,12 @@ async function createAndDispatchOtp({ phone = '', email = '', channel = 'phone',
       const smsData = await smsRes.json().catch(() => ({}));
       if (!smsRes.ok || smsData?.return === false) {
         console.error('[OTP:Fast2SMS Error]', smsRes.status, smsData);
-        const gatewayMsg =
-          (Array.isArray(smsData?.message) ? smsData.message[0] : smsData?.message) ||
-          'SMS gateway failed to send OTP';
-        if (process.env.NODE_ENV !== 'production') {
-          return {
-            otpCode,
-            smsSent: false,
-            fallbackMessage: 'SMS gateway not active — using local test OTP',
-          };
-        }
-        const err = new Error(gatewayMsg);
-        err.statusCode = 502;
-        throw err;
+        return { otpCode, smsSent: false, fallbackMessage };
       }
       return { otpCode, smsSent: true, fallbackMessage: '' };
     } catch (gatewayErr) {
-      if (gatewayErr.statusCode === 502 || process.env.NODE_ENV === 'production') {
-        throw gatewayErr;
-      }
       console.error('[OTP:Fast2SMS Error]', gatewayErr.message);
-      return {
-        otpCode,
-        smsSent: false,
-        fallbackMessage: 'SMS gateway not active — using local test OTP',
-      };
+      return { otpCode, smsSent: false, fallbackMessage };
     }
   }
 
