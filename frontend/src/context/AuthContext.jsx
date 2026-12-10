@@ -38,10 +38,12 @@ export const AuthProvider = ({ children }) => {
     try {
       const { data } = await api.get('/auth/me');
       setUser(data.user);
+      localStorage.setItem('invoicehub_user', JSON.stringify(data.user));
       syncCompanySelection(data.user);
     } catch {
       localStorage.removeItem('invoicehub_token');
       localStorage.removeItem('invoicehub_company_id');
+      localStorage.removeItem('invoicehub_user');
       setUser(null);
       setActiveCompany(null);
     } finally {
@@ -56,6 +58,7 @@ export const AuthProvider = ({ children }) => {
   const login = async (email, password) => {
     const { data } = await api.post('/auth/login', { email, password });
     localStorage.setItem('invoicehub_token', data.token);
+    localStorage.setItem('invoicehub_user', JSON.stringify(data.user));
     setUser(data.user);
     syncCompanySelection(data.user);
     return data.user;
@@ -64,6 +67,7 @@ export const AuthProvider = ({ children }) => {
   const register = async (payload) => {
     const { data } = await api.post('/auth/register', payload);
     localStorage.setItem('invoicehub_token', data.token);
+    localStorage.setItem('invoicehub_user', JSON.stringify(data.user));
     setUser(data.user);
     syncCompanySelection(data.user);
     return data.user;
@@ -72,9 +76,32 @@ export const AuthProvider = ({ children }) => {
   const logout = () => {
     localStorage.removeItem('invoicehub_token');
     localStorage.removeItem('invoicehub_company_id');
+    localStorage.removeItem('invoicehub_user');
     setUser(null);
     setCompanies([]);
     setActiveCompany(null);
+  };
+
+  const updateAvatar = async (avatarUrl) => {
+    const previousUser = user;
+    const optimisticUser = user ? { ...user, avatarUrl: avatarUrl || '' } : user;
+    if (optimisticUser) {
+      setUser(optimisticUser);
+      localStorage.setItem('invoicehub_user', JSON.stringify(optimisticUser));
+    }
+
+    try {
+      const { data } = await api.put('/auth/avatar', { avatarUrl: avatarUrl || '' });
+      setUser(data.user);
+      localStorage.setItem('invoicehub_user', JSON.stringify(data.user));
+      return data.user;
+    } catch (err) {
+      if (previousUser) {
+        setUser(previousUser);
+        localStorage.setItem('invoicehub_user', JSON.stringify(previousUser));
+      }
+      throw err;
+    }
   };
 
   const switchCompany = (companyId) => {
@@ -109,6 +136,7 @@ export const AuthProvider = ({ children }) => {
         logout,
         switchCompany,
         refreshCompanies,
+        updateAvatar,
       }}
     >
       {children}

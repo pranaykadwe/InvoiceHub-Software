@@ -24,6 +24,7 @@ const formatUserResponse = async (user) => {
     name: user.name,
     email: user.email,
     role: user.role,
+    avatarUrl: user.avatarUrl || '',
     companyId: user.companyId,
     companies,
   };
@@ -102,6 +103,38 @@ router.post('/register', async (req, res, next) => {
 // GET /api/auth/me
 router.get('/me', authenticate, async (req, res, next) => {
   try {
+    const userData = await formatUserResponse(req.user);
+    res.json({ user: userData });
+  } catch (err) {
+    next(err);
+  }
+});
+
+// PUT /api/auth/avatar — Save or clear user profile photo
+router.put('/avatar', authenticate, async (req, res, next) => {
+  try {
+    const { avatarUrl } = req.body ?? {};
+    if (avatarUrl !== undefined && avatarUrl !== null && typeof avatarUrl !== 'string') {
+      return res.status(400).json({ message: 'avatarUrl must be a string' });
+    }
+
+    const normalized = typeof avatarUrl === 'string' ? avatarUrl.trim() : '';
+    if (normalized) {
+      const isValidUrl =
+        normalized.startsWith('data:image/') ||
+        normalized.startsWith('https://') ||
+        normalized.startsWith('http://');
+      if (!isValidUrl) {
+        return res.status(400).json({ message: 'Invalid image format for profile photo' });
+      }
+      if (normalized.length > 2_000_000) {
+        return res.status(400).json({ message: 'Profile photo exceeds maximum allowed size' });
+      }
+    }
+
+    req.user.avatarUrl = normalized;
+    await req.user.save();
+
     const userData = await formatUserResponse(req.user);
     res.json({ user: userData });
   } catch (err) {

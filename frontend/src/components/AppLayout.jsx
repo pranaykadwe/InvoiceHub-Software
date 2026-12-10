@@ -12,6 +12,8 @@ import {
   ClipboardList,
   Wallet,
   User,
+  Camera,
+  Trash2,
   X,
 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -19,8 +21,44 @@ import api from '../api/client';
 import { formatDate, formatINR } from '../utils/formatters';
 import Sidebar, { getCompanyInitials } from './Sidebar';
 
+function compressAvatarImage(file) {
+  return new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const img = new Image();
+    img.onload = () => {
+      try {
+        const maxDim = 256;
+        const scale = Math.min(1, maxDim / Math.max(img.width || 1, img.height || 1));
+        const width = Math.max(1, Math.round((img.width || maxDim) * scale));
+        const height = Math.max(1, Math.round((img.height || maxDim) * scale));
+
+        const canvas = document.createElement('canvas');
+        canvas.width = width;
+        canvas.height = height;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, width, height);
+
+        const webpUrl = canvas.toDataURL('image/webp', 0.85);
+        const dataUrl = webpUrl.startsWith('data:image/webp')
+          ? webpUrl
+          : canvas.toDataURL('image/jpeg', 0.85);
+        resolve(dataUrl);
+      } catch (err) {
+        reject(err);
+      } finally {
+        URL.revokeObjectURL(objectUrl);
+      }
+    };
+    img.onerror = () => {
+      URL.revokeObjectURL(objectUrl);
+      reject(new Error('Failed to load selected image'));
+    };
+    img.src = objectUrl;
+  });
+}
+
 export default function AppLayout() {
-  const { user, companies, activeCompany, switchCompany, logout } = useAuth();
+  const { user, companies, activeCompany, switchCompany, logout, updateAvatar } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
 
@@ -31,6 +69,7 @@ export default function AppLayout() {
   const [profileMenuOpen, setProfileMenuOpen] = useState(false);
   const [notifOpen, setNotifOpen] = useState(false);
   const [mobileSearchOpen, setMobileSearchOpen] = useState(false);
+  const [avatarUploading, setAvatarUploading] = useState(false);
 
   const [notifications, setNotifications] = useState([]);
   const [readIds, setReadIds] = useState(() => new Set());
@@ -43,6 +82,7 @@ export default function AppLayout() {
   const profileRef = useRef(null);
   const searchRef = useRef(null);
   const searchInputRef = useRef(null);
+  const avatarInputRef = useRef(null);
   const notifRef = useRef(null);
 
   useEffect(() => {
@@ -137,6 +177,33 @@ export default function AppLayout() {
   const handleLogout = () => {
     logout();
     navigate('/login');
+  };
+
+  const handleAvatarChange = async (e) => {
+    const file = e.target.files?.[0];
+    e.target.value = '';
+    if (!file || !file.type.startsWith('image/')) return;
+    setAvatarUploading(true);
+    try {
+      const compressed = await compressAvatarImage(file);
+      await updateAvatar(compressed);
+    } catch (err) {
+      console.error('Failed to update profile photo:', err);
+    } finally {
+      setAvatarUploading(false);
+    }
+  };
+
+  const handleRemoveAvatar = async () => {
+    setProfileMenuOpen(false);
+    setAvatarUploading(true);
+    try {
+      await updateAvatar('');
+    } catch (err) {
+      console.error('Failed to remove profile photo:', err);
+    } finally {
+      setAvatarUploading(false);
+    }
   };
 
   const companyInitials = getCompanyInitials(activeCompany?.name);
@@ -522,26 +589,63 @@ export default function AppLayout() {
 
               {/* Account Menu */}
               <div className="relative" ref={profileRef}>
-                <button
-                  type="button"
-                  aria-label="Account menu"
-                  aria-expanded={profileMenuOpen}
-                  onClick={() => setProfileMenuOpen((o) => !o)}
-                  className="flex cursor-pointer items-center gap-2.5 rounded-xl py-1.5 pl-1 pr-2 transition-colors hover:bg-slate-100"
-                >
-                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-slate-800 text-sm font-semibold text-white">
-                    {userInitial}
+                <div className="flex items-center gap-2.5 rounded-xl py-1.5 pl-1 pr-2 transition-colors hover:bg-slate-100">
+                  <div className="relative inline-block shrink-0">
+                    <button
+                      type="button"
+                      aria-label="Account menu"
+                      onClick={() => setProfileMenuOpen((o) => !o)}
+                      className="flex h-10 w-10 cursor-pointer items-center justify-center overflow-hidden rounded-full bg-slate-800 text-sm font-semibold text-white"
+                    >
+                      {user?.avatarUrl ? (
+                        <img
+                          src={user.avatarUrl}
+                          alt={user?.name || 'User avatar'}
+                          className="h-full w-full object-cover"
+                        />
+                      ) : (
+                        userInitial
+                      )}
+                    </button>
+                    <button
+                      type="button"
+                      title="Change profile photo"
+                      aria-label="Change profile photo"
+                      disabled={avatarUploading}
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        avatarInputRef.current?.click();
+                      }}
+                      className="absolute -bottom-1 -right-1 flex h-5 w-5 cursor-pointer items-center justify-center rounded-full bg-white text-slate-800 shadow-md ring-1 ring-slate-200 transition-colors hover:bg-slate-50 disabled:cursor-wait disabled:opacity-60"
+                    >
+                      <Camera className="h-3 w-3" />
+                    </button>
+                    <input
+                      ref={avatarInputRef}
+                      type="file"
+                      accept="image/*"
+                      onChange={handleAvatarChange}
+                      className="hidden"
+                    />
                   </div>
-                  <div className="hidden text-left sm:block">
-                    <p className="text-sm font-semibold leading-tight text-slate-900">
-                      {user?.name || 'Admin User'}
-                    </p>
-                    <p className="text-xs capitalize text-slate-500">
-                      {user?.role === 'admin' ? 'Admin' : user?.role || 'Admin'}
-                    </p>
-                  </div>
-                  <ChevronDown className="h-4 w-4 text-slate-400" />
-                </button>
+                  <button
+                    type="button"
+                    aria-label="Account menu"
+                    aria-expanded={profileMenuOpen}
+                    onClick={() => setProfileMenuOpen((o) => !o)}
+                    className="flex cursor-pointer items-center gap-2 text-left"
+                  >
+                    <div className="hidden sm:block">
+                      <p className="text-sm font-semibold leading-tight text-slate-900">
+                        {user?.name || 'Admin User'}
+                      </p>
+                      <p className="text-xs capitalize text-slate-500">
+                        {user?.role === 'admin' ? 'Admin' : user?.role || 'Admin'}
+                      </p>
+                    </div>
+                    <ChevronDown className="h-4 w-4 text-slate-400" />
+                  </button>
+                </div>
 
                 {profileMenuOpen && (
                   <div className="absolute right-0 z-50 mt-2 w-60 overflow-hidden rounded-xl border border-slate-200 bg-white py-1.5 shadow-xl">
@@ -571,6 +675,17 @@ export default function AppLayout() {
                       <Building2 className="h-4 w-4 text-slate-400" />
                       Switch Company
                     </button>
+                    {user?.avatarUrl && (
+                      <button
+                        type="button"
+                        disabled={avatarUploading}
+                        onClick={handleRemoveAvatar}
+                        className="flex w-full cursor-pointer items-center gap-2.5 px-4 py-2 text-left text-sm text-slate-700 hover:bg-slate-50 disabled:opacity-50"
+                      >
+                        <Trash2 className="h-4 w-4 text-slate-400" />
+                        Remove Photo
+                      </button>
+                    )}
                     <div className="my-1 border-t border-slate-100" />
                     <button
                       type="button"
