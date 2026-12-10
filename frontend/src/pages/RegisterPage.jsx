@@ -252,7 +252,7 @@ export default function RegisterPage() {
                   </div>
                   <button
                     type="button"
-                    disabled={sendingOtp || phone.length !== 10 || (otpSent && resendTimer > 0)}
+                    disabled={sendingOtp || (otpSent && resendTimer > 0)}
                     onClick={handleSendOtp}
                     className="inline-flex h-10 shrink-0 cursor-pointer items-center justify-center rounded-lg bg-[#8B1D24]/10 px-3.5 text-xs font-semibold text-[#8B1D24] transition-colors hover:bg-[#8B1D24]/15 disabled:cursor-not-allowed disabled:opacity-50"
                   >
@@ -292,9 +292,18 @@ export default function RegisterPage() {
                     />
                   </div>
                   {devOtp && (
-                    <p className="inline-flex items-center rounded-md border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-medium text-amber-900">
-                      Dev Mode OTP: <span className="ml-1 font-mono font-bold tracking-wider">{devOtp}</span>
-                    </p>
+                    <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3 py-1.5 text-xs text-emerald-800">
+                      <span>
+                        Test OTP: <span className="font-mono font-bold tracking-wider">{devOtp}</span>
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setOtp(devOtp)}
+                        className="cursor-pointer rounded-md bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-700"
+                      >
+                        Fill
+                      </button>
+                    </div>
                   )}
                 </div>
               )}

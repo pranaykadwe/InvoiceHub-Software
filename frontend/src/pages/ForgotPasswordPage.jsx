@@ -45,6 +45,10 @@ export default function ForgotPasswordPage() {
       setError('Please enter your registered phone number or email.');
       return;
     }
+    if (targetChannel === 'phone' && !/^\d{10}$/.test(cleanId.replace(/\D/g, ''))) {
+      setError('Please enter a valid 10-digit Indian mobile number.');
+      return;
+    }
 
     setError('');
     setSubmitting(true);
@@ -202,8 +206,17 @@ export default function ForgotPasswordPage() {
             {step === 'reset' && (
               <form onSubmit={handleResetSubmit} className="space-y-4">
                 {devOtp && (
-                  <div className="rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2.5 text-xs text-amber-900">
-                    Dev Mode OTP: <span className="font-mono font-bold tracking-wider">{devOtp}</span>
+                  <div className="flex items-center justify-between gap-2 rounded-lg border border-emerald-200 bg-emerald-50 px-3.5 py-2 text-xs text-emerald-800">
+                    <span>
+                      Test OTP: <span className="font-mono font-bold tracking-wider">{devOtp}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setOtp(devOtp)}
+                      className="cursor-pointer rounded-md bg-emerald-600 px-2.5 py-0.5 text-[11px] font-semibold text-white transition-colors hover:bg-emerald-700"
+                    >
+                      Fill
+                    </button>
                   </div>
                 )}
 

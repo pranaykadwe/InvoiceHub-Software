@@ -26,10 +26,28 @@ export default function LoginPage() {
 
   const handleSubmit = async (e) => {
     e.preventDefault();
+    const trimmedId = identifier.trim();
+    if (!trimmedId) {
+      setError('Please enter your email or 10-digit mobile number.');
+      return;
+    }
+    if (!trimmedId.includes('@')) {
+      const digits = trimmedId.replace(/\D/g, '');
+      const cleanDigits = digits.length === 12 && digits.startsWith('91') ? digits.slice(2) : digits;
+      if (!/^\d{10}$/.test(cleanDigits)) {
+        setError('Please enter a valid 10-digit Indian mobile number or email address.');
+        return;
+      }
+    }
+    if (!password) {
+      setError('Please enter your password.');
+      return;
+    }
+
     setError('');
     setLoading(true);
     try {
-      await login(identifier.trim(), password);
+      await login(trimmedId, password);
       navigate('/dashboard');
     } catch (err) {
       setError(

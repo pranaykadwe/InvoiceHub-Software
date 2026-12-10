@@ -27,19 +27,11 @@ async function ensureUserIndexes() {
   }
 }
 
-const normalizePhone = (raw) => {
-  const digits = String(raw || '').replace(/\D/g, '');
-  if (digits.length === 12 && digits.startsWith('91')) return digits.slice(2);
-  if (digits.length === 11 && digits.startsWith('0')) return digits.slice(1);
-  return digits;
-};
+const normalizePhone = (raw) => String(raw || '').replace(/\D/g, '').slice(-10);
 
 const isValidIndianPhone = (digits) => /^\d{10}$/.test(digits);
 
 const hashOtp = (otp) => crypto.createHash('sha256').update(String(otp).trim()).digest('hex');
-
-const isDevOtpVisible = () =>
-  process.env.NODE_ENV !== 'production' || !process.env.SMS_API_KEY;
 
 async function findUserByIdentifier(rawIdentifier) {
   const raw = String(rawIdentifier || '').trim();
@@ -59,7 +51,7 @@ async function findUserByIdentifier(rawIdentifier) {
 }
 
 async function createAndDispatchOtp({ phone = '', email = '', channel = 'phone', purpose }) {
-  const otp = String(crypto.randomInt(100000, 1000000));
+  const otpCode = crypto.randomInt(100000, 1000000).toString();
   const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
   await OtpVerification.create({
@@ -67,19 +59,44 @@ async function createAndDispatchOtp({ phone = '', email = '', channel = 'phone',
     email: email ? email.toLowerCase().trim() : '',
     channel,
     purpose,
-    otpHash: hashOtp(otp),
+    otpHash: hashOtp(otpCode),
     expiresAt,
   });
 
   if (channel === 'email') {
-    console.log(`[OTP:${purpose}] Email ${email}: ${otp}`);
-  } else if (process.env.SMS_API_KEY) {
-    console.log(`[OTP:${purpose}] SMS gateway dispatch queued for +91 ${phone}`);
-  } else {
-    console.log(`[OTP:${purpose}] Phone +91 ${phone}: ${otp}`);
+    console.log(`[OTP] Email: ${email} -> OTP: ${otpCode}`);
+    return { otpCode, smsSent: false };
   }
 
-  return otp;
+  console.log(`[OTP] Phone: ${phone} -> OTP: ${otpCode}`);
+
+  const fast2smsKey = (process.env.FAST2SMS_API_KEY || '').trim();
+  if (fast2smsKey) {
+    const smsRes = await fetch('https://www.fast2sms.com/dev/bulkV2', {
+      method: 'POST',
+      headers: {
+        authorization: fast2smsKey,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        route: 'q',
+        message: `Your InvoiceHub verification OTP is ${otpCode}. Valid for 5 minutes.`,
+        numbers: phone,
+      }),
+    });
+    const smsData = await smsRes.json().catch(() => ({}));
+    if (!smsRes.ok || smsData?.return === false) {
+      const gatewayMsg =
+        (Array.isArray(smsData?.message) ? smsData.message[0] : smsData?.message) ||
+        'SMS gateway failed to send OTP';
+      const err = new Error(gatewayMsg);
+      err.statusCode = 502;
+      throw err;
+    }
+    return { otpCode, smsSent: true };
+  }
+
+  return { otpCode, smsSent: false };
 }
 
 async function handleResetOtpDispatch({ identifier, rawPhone, rawEmail, requestedChannel }) {
@@ -105,7 +122,7 @@ async function handleResetOtpDispatch({ identifier, rawPhone, rawEmail, requeste
     };
   }
 
-  const otp = await createAndDispatchOtp({
+  const { otpCode, smsSent } = await createAndDispatchOtp({
     phone: user.phone || '',
     email: user.email || '',
     channel,
@@ -115,13 +132,18 @@ async function handleResetOtpDispatch({ identifier, rawPhone, rawEmail, requeste
   return {
     status: 200,
     body: {
-      message: channel === 'email' ? 'OTP sent to email' : 'OTP sent to phone',
+      success: true,
+      message: smsSent
+        ? 'OTP sent to your mobile number'
+        : channel === 'email'
+          ? 'OTP generated (Local Mode)'
+          : 'OTP generated (Local Mode)',
       channel,
       hasEmail: Boolean(user.email),
       hasPhone: Boolean(user.phone),
       phone: user.phone || '',
       email: user.email || '',
-      ...(isDevOtpVisible() ? { devOtp: otp } : {}),
+      ...(smsSent ? {} : { devOtp: otpCode }),
     },
   };
 }
@@ -184,7 +206,7 @@ router.post('/send-otp', async (req, res, next) => {
         }
       }
 
-      const otp = await createAndDispatchOtp({
+      const { otpCode, smsSent } = await createAndDispatchOtp({
         phone: normPhone,
         email: normEmail,
         channel: 'phone',
@@ -192,9 +214,10 @@ router.post('/send-otp', async (req, res, next) => {
       });
 
       return res.json({
-        message: 'OTP sent to phone',
+        success: true,
+        message: smsSent ? 'OTP sent to your mobile number' : 'OTP generated (Local Mode)',
         channel: 'phone',
-        ...(isDevOtpVisible() ? { devOtp: otp } : {}),
+        ...(smsSent ? {} : { devOtp: otpCode }),
       });
     }
 
