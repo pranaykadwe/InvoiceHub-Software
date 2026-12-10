@@ -72,31 +72,53 @@ async function createAndDispatchOtp({ phone = '', email = '', channel = 'phone',
 
   const fast2smsKey = (process.env.FAST2SMS_API_KEY || '').trim();
   if (fast2smsKey) {
-    const smsRes = await fetch('https://www.fast2sms.com/dev/bulkV2', {
-      method: 'POST',
-      headers: {
-        authorization: fast2smsKey,
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify({
-        route: 'q',
-        message: `Your InvoiceHub verification OTP is ${otpCode}. Valid for 5 minutes.`,
-        numbers: phone,
-      }),
-    });
-    const smsData = await smsRes.json().catch(() => ({}));
-    if (!smsRes.ok || smsData?.return === false) {
-      const gatewayMsg =
-        (Array.isArray(smsData?.message) ? smsData.message[0] : smsData?.message) ||
-        'SMS gateway failed to send OTP';
-      const err = new Error(gatewayMsg);
-      err.statusCode = 502;
-      throw err;
+    try {
+      const smsRes = await fetch('https://www.fast2sms.com/dev/bulkV2', {
+        method: 'POST',
+        headers: {
+          authorization: fast2smsKey,
+          'Content-Type': 'application/json',
+        },
+        body: JSON.stringify({
+          route: 'q',
+          message: `Your InvoiceHub verification OTP is ${otpCode}. Valid for 5 minutes.`,
+          language: 'english',
+          flash: 0,
+          numbers: phone,
+        }),
+      });
+      const smsData = await smsRes.json().catch(() => ({}));
+      if (!smsRes.ok || smsData?.return === false) {
+        console.error('[OTP:Fast2SMS Error]', smsRes.status, smsData);
+        const gatewayMsg =
+          (Array.isArray(smsData?.message) ? smsData.message[0] : smsData?.message) ||
+          'SMS gateway failed to send OTP';
+        if (process.env.NODE_ENV !== 'production') {
+          return {
+            otpCode,
+            smsSent: false,
+            fallbackMessage: 'SMS gateway not active — using local test OTP',
+          };
+        }
+        const err = new Error(gatewayMsg);
+        err.statusCode = 502;
+        throw err;
+      }
+      return { otpCode, smsSent: true, fallbackMessage: '' };
+    } catch (gatewayErr) {
+      if (gatewayErr.statusCode === 502 || process.env.NODE_ENV === 'production') {
+        throw gatewayErr;
+      }
+      console.error('[OTP:Fast2SMS Error]', gatewayErr.message);
+      return {
+        otpCode,
+        smsSent: false,
+        fallbackMessage: 'SMS gateway not active — using local test OTP',
+      };
     }
-    return { otpCode, smsSent: true };
   }
 
-  return { otpCode, smsSent: false };
+  return { otpCode, smsSent: false, fallbackMessage: '' };
 }
 
 async function handleResetOtpDispatch({ identifier, rawPhone, rawEmail, requestedChannel }) {
@@ -122,7 +144,7 @@ async function handleResetOtpDispatch({ identifier, rawPhone, rawEmail, requeste
     };
   }
 
-  const { otpCode, smsSent } = await createAndDispatchOtp({
+  const { otpCode, smsSent, fallbackMessage } = await createAndDispatchOtp({
     phone: user.phone || '',
     email: user.email || '',
     channel,
@@ -135,9 +157,7 @@ async function handleResetOtpDispatch({ identifier, rawPhone, rawEmail, requeste
       success: true,
       message: smsSent
         ? 'OTP sent to your mobile number'
-        : channel === 'email'
-          ? 'OTP generated (Local Mode)'
-          : 'OTP generated (Local Mode)',
+        : fallbackMessage || 'OTP generated (Local Mode)',
       channel,
       hasEmail: Boolean(user.email),
       hasPhone: Boolean(user.phone),
@@ -193,7 +213,7 @@ router.post('/send-otp', async (req, res, next) => {
 
     if (cleanPurpose === 'REGISTER') {
       if (!isValidIndianPhone(normPhone)) {
-        return res.status(400).json({ message: 'Please enter a valid 10-digit phone number' });
+        return res.status(400).json({ message: 'Please enter a valid 10-digit mobile number' });
       }
       const existingPhone = await User.findOne({ phone: normPhone });
       if (existingPhone) {
@@ -206,7 +226,7 @@ router.post('/send-otp', async (req, res, next) => {
         }
       }
 
-      const { otpCode, smsSent } = await createAndDispatchOtp({
+      const { otpCode, smsSent, fallbackMessage } = await createAndDispatchOtp({
         phone: normPhone,
         email: normEmail,
         channel: 'phone',
@@ -215,7 +235,9 @@ router.post('/send-otp', async (req, res, next) => {
 
       return res.json({
         success: true,
-        message: smsSent ? 'OTP sent to your mobile number' : 'OTP generated (Local Mode)',
+        message: smsSent
+          ? 'OTP sent to your mobile number'
+          : fallbackMessage || 'OTP generated (Local Mode)',
         channel: 'phone',
         ...(smsSent ? {} : { devOtp: otpCode }),
       });
