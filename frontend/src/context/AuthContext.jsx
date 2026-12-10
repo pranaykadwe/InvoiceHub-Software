@@ -55,8 +55,14 @@ export const AuthProvider = ({ children }) => {
     loadSession();
   }, [loadSession]);
 
-  const login = async (email, password) => {
-    const { data } = await api.post('/auth/login', { email, password });
+  const login = async (identifier, password) => {
+    const clean = String(identifier || '').trim();
+    const { data } = await api.post('/auth/login', {
+      identifier: clean,
+      email: clean,
+      phone: clean,
+      password,
+    });
     localStorage.setItem('invoicehub_token', data.token);
     localStorage.setItem('invoicehub_user', JSON.stringify(data.user));
     setUser(data.user);

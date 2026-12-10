@@ -4,7 +4,9 @@ import bcrypt from 'bcryptjs';
 const userSchema = new mongoose.Schema(
   {
     name: { type: String, required: true, trim: true },
-    email: { type: String, required: true, unique: true, lowercase: true, trim: true },
+    phone: { type: String, trim: true, default: undefined },
+    email: { type: String, lowercase: true, trim: true, default: undefined },
+    isPhoneVerified: { type: Boolean, default: false },
     password: { type: String, required: true, minlength: 6 },
     role: {
       type: String,
@@ -17,6 +19,15 @@ const userSchema = new mongoose.Schema(
     isActive: { type: Boolean, default: true },
   },
   { timestamps: true }
+);
+
+userSchema.index(
+  { phone: 1 },
+  { unique: true, partialFilterExpression: { phone: { $type: 'string', $gt: '' } } }
+);
+userSchema.index(
+  { email: 1 },
+  { unique: true, partialFilterExpression: { email: { $type: 'string', $gt: '' } } }
 );
 
 userSchema.pre('save', async function (next) {
