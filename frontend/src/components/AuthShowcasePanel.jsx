@@ -17,9 +17,6 @@ export default function AuthShowcasePanel() {
             alt="InvoiceHub"
             className="h-10 w-10 shrink-0 object-contain"
             src="/brand/logo-mark.png"
-            onError={(e) => {
-              e.currentTarget.src = 'https://invoicehub.techluminix.com/brand/logo-mark.png';
-            }}
           />
           <div className="min-w-0 leading-none">
             <p className="text-[22px] font-extrabold tracking-tight text-white">
@@ -81,9 +78,6 @@ export default function AuthShowcasePanel() {
             alt="InvoiceHub dashboard on a laptop"
             className="w-full max-w-[640px] object-contain drop-shadow-2xl"
             src="/brand/login-mockup.png"
-            onError={(e) => {
-              e.currentTarget.src = 'https://invoicehub.techluminix.com/brand/login-mockup.png';
-            }}
           />
         </div>
       </div>

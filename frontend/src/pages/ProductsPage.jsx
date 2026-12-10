@@ -17,11 +17,13 @@ import {
   Eye,
   Power,
   Trash2,
+  Upload,
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
 import { downloadCSV, formatINR } from '../utils/formatters';
 import Modal from '../components/Modal';
+import SpreadsheetImportModal from '../components/SpreadsheetImportModal';
 
 export default function ProductsPage() {
   const { activeCompany } = useAuth();
@@ -44,6 +46,8 @@ export default function ProductsPage() {
 
   // Menus & Modals
   const [exportOpen, setExportOpen] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
+  const [importBanner, setImportBanner] = useState('');
   const [rowMenuId, setRowMenuId] = useState(null);
   const [detailProduct, setDetailProduct] = useState(null);
   const exportRef = useRef(null);
@@ -329,6 +333,16 @@ export default function ProductsPage() {
             )}
           </div>
 
+          {/* Import Button */}
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50"
+          >
+            <Upload className="h-4 w-4" />
+            Import
+          </button>
+
           {/* + Add Product Primary Button */}
           <Link
             to="/products/new"
@@ -339,6 +353,19 @@ export default function ProductsPage() {
           </Link>
         </div>
       </div>
+
+      {importBanner && (
+        <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
+          <span className="font-medium">{importBanner}</span>
+          <button
+            type="button"
+            onClick={() => setImportBanner('')}
+            className="cursor-pointer text-xs font-medium opacity-70 hover:opacity-100"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* 4 KPI Summary Cards */}
       <div className="mb-5 grid grid-cols-2 gap-3 xl:grid-cols-4">
@@ -851,6 +878,99 @@ export default function ProductsPage() {
           </div>
         )}
       </Modal>
+
+      <SpreadsheetImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Import Products from CSV / Excel"
+        subtitle="Bulk add or update products scoped to your active company."
+        sampleFileName="products_sample.csv"
+        sampleCsvContent={
+          'code,name,hsnCode,principalCode,mrp,rate,gstRate,pcsPerCase,inStockPieces\n' +
+          'SKU-001,Sample Biscuit Pack,1905,001,20,16.50,18,24,120\n' +
+          'SKU-002,Sample Mango Drink 200ml,2202,001,15,12.00,12,30,60\n'
+        }
+        columns={[
+          { key: 'code', label: 'Code', mono: true },
+          { key: 'name', label: 'Name' },
+          { key: 'hsnCode', label: 'HSN', mono: true },
+          { key: 'principalCode', label: 'Principal' },
+          { key: 'mrp', label: 'MRP', align: 'right' },
+          { key: 'rate', label: 'Rate', align: 'right' },
+          { key: 'gstRate', label: 'GST %', align: 'right' },
+          { key: 'pcsPerCase', label: 'Pcs/Case', align: 'right' },
+          { key: 'inStockPieces', label: 'Stock', align: 'right' },
+        ]}
+        parseRow={(raw) => {
+          const code = String(raw.code || raw.sku || '').trim().toUpperCase();
+          const name = String(raw.name || raw.productname || '').trim();
+          const hsnCode = String(raw.hsncode || raw.hsn || '').trim();
+          const principalCode = String(raw.principalcode || raw.principal || '').trim();
+          const mrp = raw.mrp === '' || raw.mrp === undefined ? 0 : Number(raw.mrp);
+          const rate = raw.rate === '' || raw.rate === undefined ? mrp : Number(raw.rate);
+          const gstRate = raw.gstrate === '' || raw.gstrate === undefined ? 18 : Number(raw.gstrate);
+          const pcsRaw = raw.pcspercase ?? raw.unitspercase;
+          const pcsPerCase =
+            pcsRaw === '' || pcsRaw === undefined ? 12 : Math.max(1, Math.round(Number(pcsRaw) || 12));
+          const hasStock = raw.instockpieces !== '' && raw.instockpieces !== undefined;
+          const inStockPieces = hasStock ? Math.max(0, Math.round(Number(raw.instockpieces) || 0)) : '';
+
+          const errors = [];
+          const warnings = [];
+          if (!code) errors.push('Missing code');
+          if (!name) errors.push('Missing name');
+          if (!hsnCode) errors.push('Missing hsnCode');
+          if (![0, 5, 12, 18, 28].includes(gstRate)) errors.push('Invalid GST %');
+          if (!Number.isFinite(mrp) || mrp < 0 || !Number.isFinite(rate) || rate < 0) {
+            errors.push('Invalid MRP/rate');
+          }
+
+          if (principalCode && principals.length > 0) {
+            const matched = principals.some(
+              (p) =>
+                (p.code && p.code.toUpperCase() === principalCode.toUpperCase()) ||
+                (p.name && p.name.toLowerCase() === principalCode.toLowerCase())
+            );
+            if (!matched) warnings.push('Unmatched principal → default');
+          }
+
+          return {
+            valid: errors.length === 0,
+            errors,
+            warnings,
+            preview: {
+              code: code || '—',
+              name: name || '—',
+              hsnCode: hsnCode || '—',
+              principalCode: principalCode || 'Default',
+              mrp: Number.isFinite(mrp) ? mrp.toFixed(2) : '—',
+              rate: Number.isFinite(rate) ? rate.toFixed(2) : '—',
+              gstRate: Number.isFinite(gstRate) ? `${gstRate}%` : '—',
+              pcsPerCase,
+              inStockPieces: hasStock ? inStockPieces : '—',
+            },
+            payload: {
+              code,
+              name,
+              hsnCode,
+              principalCode,
+              mrp,
+              rate,
+              gstRate,
+              pcsPerCase,
+              ...(hasStock ? { inStockPieces } : {}),
+            },
+          };
+        }}
+        confirmLabel={(count) => `Confirm Import (${count} products)`}
+        onConfirm={async (rows) => {
+          const { data } = await api.post('/products/import', { rows });
+          setImportBanner(
+            `Products import complete: ${data.imported || 0} imported, ${data.updated || 0} updated, ${data.skipped || 0} skipped.`
+          );
+          await loadProducts();
+        }}
+      />
     </div>
   );
 }

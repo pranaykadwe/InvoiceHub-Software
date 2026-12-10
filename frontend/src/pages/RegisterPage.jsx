@@ -188,7 +188,7 @@ export default function RegisterPage() {
           </div>
 
           <footer className="mt-8 text-center text-xs text-slate-500 space-y-1">
-            <p>© 2026 TechLuminix Private Limited. All rights reserved. · Made by TechLuminix</p>
+            <p>© 2026 Foremark Technologies. All rights reserved. · Made by Foremark Technologies</p>
             <p>Privacy Policy · Delete Account</p>
           </footer>
         </div>

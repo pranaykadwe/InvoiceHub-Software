@@ -621,14 +621,14 @@ export default function AppLayout() {
           </div>
 
           <footer className="mt-10 pt-5 border-t border-slate-200/80 text-center text-xs text-slate-500 no-print">
-            © 2026 TechLuminix Private Limited. All rights reserved. ·{' '}
+            © 2026 Foremark Technologies. All rights reserved. ·{' '}
             <a
-              href="https://techluminix.com"
+              href="https://foremarktechnologies.com"
               target="_blank"
               rel="noopener noreferrer"
               className="font-medium text-[#8B1D24] hover:underline"
             >
-              Made by TechLuminix
+              Made by Foremark Technologies
             </a>
           </footer>
         </main>

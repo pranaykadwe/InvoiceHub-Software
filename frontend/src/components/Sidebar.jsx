@@ -215,9 +215,6 @@ export default function Sidebar({ activeCompany, sidebarOpen, collapsed, onToggl
           <img
             alt="InvoiceHub"
             src="/brand/logo-mark.png"
-            onError={(e) => {
-              e.currentTarget.src = 'https://invoicehub.techluminix.com/brand/logo-mark.png';
-            }}
             className="h-9 w-9 shrink-0 object-contain"
           />
           {!collapsed && (

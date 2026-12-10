@@ -192,6 +192,89 @@ export const salesmenRouter = createEntityRouter({
   },
 });
 
+// POST /api/salesmen/import — Bulk CSV/Excel import scoped to active company
+salesmenRouter.post('/import', async (req, res, next) => {
+  try {
+    const rawRows = Array.isArray(req.body) ? req.body : req.body?.rows;
+    if (!Array.isArray(rawRows) || rawRows.length === 0) {
+      return res.status(400).json({ message: 'No salesman rows provided for import' });
+    }
+
+    const [beats, existingSalesmen] = await Promise.all([
+      Beat.find({ companyId: req.companyId }),
+      Salesman.find({ companyId: req.companyId }),
+    ]);
+
+    const normalizePhone = (val) => {
+      const str = String(val || '').trim();
+      if (!str) return '';
+      const digits = str.replace(/\D/g, '');
+      return digits || str.toLowerCase();
+    };
+
+    const existingPhones = new Set();
+    const existingNames = new Set();
+    for (const s of existingSalesmen) {
+      const p = normalizePhone(s.phone);
+      if (p) existingPhones.add(p);
+      if (s.name) existingNames.add(s.name.trim().toLowerCase());
+    }
+
+    let imported = 0;
+    let skipped = 0;
+    const errors = [];
+
+    for (let i = 0; i < rawRows.length; i += 1) {
+      const row = rawRows[i] || {};
+      const name = String(row.name ?? '').trim();
+      const phone = String(row.phone ?? '').trim();
+      const code = String(row.code ?? row.employeeCode ?? '').trim().toUpperCase();
+      const beatName = String(row.beatName ?? row.beat ?? '').trim();
+      const statusRaw = String(row.status ?? 'Active').trim().toLowerCase();
+      const status = statusRaw === 'inactive' ? 'Inactive' : 'Active';
+
+      if (!name) {
+        skipped += 1;
+        errors.push({ row: i + 1, reason: 'Missing salesman name' });
+        continue;
+      }
+
+      const normPhone = normalizePhone(phone);
+      const lowerName = name.toLowerCase();
+      if ((normPhone && existingPhones.has(normPhone)) || existingNames.has(lowerName)) {
+        skipped += 1;
+        errors.push({ row: i + 1, reason: `Duplicate salesman (${name}${phone ? ` / ${phone}` : ''})` });
+        continue;
+      }
+
+      const matchedBeat = beatName
+        ? beats.find(
+            (b) =>
+              (b.name && b.name.toLowerCase() === beatName.toLowerCase()) ||
+              (b.areaCode && b.areaCode.toLowerCase() === beatName.toLowerCase())
+          )
+        : null;
+
+      await Salesman.create({
+        companyId: req.companyId,
+        name,
+        phone,
+        employeeCode: code,
+        assignedBeatId: matchedBeat?._id || null,
+        status,
+      });
+
+      if (normPhone) existingPhones.add(normPhone);
+      existingNames.add(lowerName);
+      imported += 1;
+    }
+
+    res.json({ imported, skipped, errors });
+  } catch (err) {
+    next(err);
+  }
+});
+
 export const beatsRouter = createEntityRouter({
   Model: Beat,
   invoiceField: 'beatId',

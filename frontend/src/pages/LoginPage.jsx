@@ -60,9 +60,6 @@ export default function LoginPage() {
               alt="InvoiceHub"
               className="h-10 w-10 shrink-0 object-contain"
               src="/brand/logo-mark.png"
-              onError={(e) => {
-                e.currentTarget.src = 'https://invoicehub.techluminix.com/brand/logo-mark.png';
-              }}
             />
             <div className="min-w-0 leading-none">
               <p className="text-[22px] font-extrabold tracking-tight text-white">
@@ -124,9 +121,6 @@ export default function LoginPage() {
               alt="InvoiceHub dashboard on a laptop"
               className="w-full max-w-[640px] object-contain drop-shadow-2xl"
               src="/brand/login-mockup.png"
-              onError={(e) => {
-                e.currentTarget.src = 'https://invoicehub.techluminix.com/brand/login-mockup.png';
-              }}
             />
           </div>
         </div>
@@ -263,14 +257,14 @@ export default function LoginPage() {
 
           {/* Footer */}
           <p className="mt-8 text-center text-xs text-slate-500">
-            © 2026 TechLuminix Private Limited. All rights reserved. ·{' '}
+            © 2026 Foremark Technologies. All rights reserved. ·{' '}
             <a
-              href="https://techluminix.com"
+              href="https://foremarktechnologies.com"
               target="_blank"
               rel="noopener noreferrer"
               className="font-medium text-[#8B1D24] underline-offset-2 hover:underline"
             >
-              Made by TechLuminix
+              Made by Foremark Technologies
             </a>
           </p>
           <p className="mt-2 text-center text-xs text-slate-500">

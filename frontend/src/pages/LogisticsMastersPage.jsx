@@ -13,9 +13,11 @@ import {
   X,
   CheckCircle2,
   AlertTriangle,
+  Upload,
 } from 'lucide-react';
 import api from '../api/client';
 import { useAuth } from '../context/AuthContext';
+import SpreadsheetImportModal from '../components/SpreadsheetImportModal';
 
 const TABS = [
   {
@@ -72,6 +74,7 @@ export default function LogisticsMastersPage({ initialTab = 'salesmen' }) {
   const [savingId, setSavingId] = useState(null);
 
   const [banner, setBanner] = useState(null);
+  const [importOpen, setImportOpen] = useState(false);
 
   const loadAll = useCallback(async () => {
     setLoading(true);
@@ -248,20 +251,32 @@ export default function LogisticsMastersPage({ initialTab = 'salesmen' }) {
   return (
     <div className="mx-auto max-w-[1600px]">
       {/* Breadcrumb & Header */}
-      <div className="mb-5">
-        <nav className="mb-1 flex items-center gap-1.5 text-xs text-slate-500">
-          <Link to="/masters" className="hover:text-slate-800">
-            Masters
-          </Link>
-          <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
-          <span className="font-medium text-slate-700">Salesmen, Beats &amp; Vehicles</span>
-        </nav>
-        <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-[30px]">
-          Salesmen, Beats &amp; Vehicles
-        </h1>
-        <p className="mt-1 text-sm text-slate-500">
-          Pick lists for the invoice header and filters for the daily reports.
-        </p>
+      <div className="mb-5 flex flex-col gap-3 sm:flex-row sm:items-end sm:justify-between">
+        <div>
+          <nav className="mb-1 flex items-center gap-1.5 text-xs text-slate-500">
+            <Link to="/masters" className="hover:text-slate-800">
+              Masters
+            </Link>
+            <ChevronRight className="h-3.5 w-3.5 text-slate-400" />
+            <span className="font-medium text-slate-700">Salesmen, Beats &amp; Vehicles</span>
+          </nav>
+          <h1 className="text-2xl font-bold tracking-tight text-slate-900 sm:text-[30px]">
+            Salesmen, Beats &amp; Vehicles
+          </h1>
+          <p className="mt-1 text-sm text-slate-500">
+            Pick lists for the invoice header and filters for the daily reports.
+          </p>
+        </div>
+        {activeTab === 'salesmen' && (
+          <button
+            type="button"
+            onClick={() => setImportOpen(true)}
+            className="inline-flex h-10 cursor-pointer items-center gap-2 self-start rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-800 transition-colors hover:bg-slate-50 sm:self-auto"
+          >
+            <Upload className="h-4 w-4" />
+            Import
+          </button>
+        )}
       </div>
 
       {/* 3-Tab Underline Navigation */}
@@ -503,6 +518,82 @@ export default function LogisticsMastersPage({ initialTab = 'salesmen' }) {
           </table>
         </div>
       </div>
+
+      <SpreadsheetImportModal
+        open={importOpen}
+        onClose={() => setImportOpen(false)}
+        title="Import Salesmen from CSV / Excel"
+        subtitle="Bulk add field salesmen and assign matching beats for the active company."
+        sampleFileName="salesmen_sample.csv"
+        sampleCsvContent={
+          'name,phone,code,beatName,status\n' +
+          'Ramesh Kumar,9876543210,SM01,Central Market,Active\n' +
+          'Suresh Verma,9876501234,SM02,North Zone,Active\n'
+        }
+        columns={[
+          { key: 'name', label: 'Name' },
+          { key: 'phone', label: 'Phone' },
+          { key: 'code', label: 'Code', mono: true },
+          { key: 'beatName', label: 'Beat' },
+          { key: 'status', label: 'Status' },
+        ]}
+        parseRow={(raw) => {
+          const name = String(raw.name || raw.salesmanname || '').trim();
+          const phone = String(raw.phone || raw.mobile || '').trim();
+          const code = String(raw.code || raw.employeecode || '').trim().toUpperCase();
+          const beatName = String(raw.beatname || raw.beat || '').trim();
+          const statusRaw = String(raw.status || 'Active').trim().toLowerCase();
+          const status = statusRaw === 'inactive' ? 'Inactive' : 'Active';
+
+          const errors = [];
+          const warnings = [];
+          if (!name) errors.push('Missing name');
+
+          if (name) {
+            const normPhone = phone.replace(/\D/g, '') || phone.toLowerCase();
+            const isDup = salesmen.some((s) => {
+              const sp = String(s.phone || '').replace(/\D/g, '') || String(s.phone || '').toLowerCase();
+              return (
+                (normPhone && sp && normPhone === sp) ||
+                (s.name && s.name.trim().toLowerCase() === name.toLowerCase())
+              );
+            });
+            if (isDup) warnings.push('Already exists (will skip)');
+          }
+
+          if (beatName && beats.length > 0) {
+            const matchedBeat = beats.some(
+              (b) =>
+                (b.name && b.name.toLowerCase() === beatName.toLowerCase()) ||
+                (b.areaCode && b.areaCode.toLowerCase() === beatName.toLowerCase())
+            );
+            if (!matchedBeat) warnings.push('Unmatched beat');
+          }
+
+          return {
+            valid: errors.length === 0,
+            errors,
+            warnings,
+            preview: {
+              name: name || '—',
+              phone: phone || '—',
+              code: code || '—',
+              beatName: beatName || '—',
+              status,
+            },
+            payload: { name, phone, code, beatName, status },
+          };
+        }}
+        confirmLabel={(count) => `Confirm Import (${count} salesmen)`}
+        onConfirm={async (rows) => {
+          const { data } = await api.post('/salesmen/import', { rows });
+          setBanner({
+            type: 'success',
+            text: `Salesmen import complete: ${data.imported || 0} imported, ${data.skipped || 0} skipped.`,
+          });
+          await loadAll();
+        }}
+      />
     </div>
   );
 }
