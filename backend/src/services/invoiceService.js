@@ -1,3 +1,4 @@
+import { reserveInvoice, releaseInvoice } from './billing.js';
 import Company from '../models/Company.js';
 import Product from '../models/Product.js';
 import Shop from '../models/Shop.js';
@@ -70,6 +71,8 @@ export const createInvoiceAtomic = async ({
   }
 
   // Atomically deduct stock for each product; roll back previous deductions if any item fails
+  const reservation = await reserveInvoice(companyId);
+  let invoiceSaved = false;
   const deducted = [];
   try {
     for (const line of computed.items) {
@@ -165,6 +168,8 @@ export const createInvoiceAtomic = async ({
       ],
     });
 
+    invoiceSaved = true;
+
     // Increment Shop currentBalance
     await Shop.updateOne({ _id: shop._id, companyId }, { $inc: { currentBalance: computed.grandTotal } });
 
@@ -223,6 +228,9 @@ export const createInvoiceAtomic = async ({
 
     return invoice;
   } catch (err) {
+    // A saved invoice consumes its quota even if later bookkeeping fails.
+    if (invoiceSaved) throw err;
+    await releaseInvoice(reservation);
     // Compensating rollback for any stock already deducted
     for (const d of deducted) {
       await Product.updateOne({ _id: d.productId, companyId }, { $inc: { stockQty: d.totalUnits } });

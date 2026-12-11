@@ -288,7 +288,12 @@ router.post('/approve-all', async (req, res, next) => {
     const approvedOrders = [];
     const skipped = [];
 
+    let billingBlock;
     for (const order of waitingOrders) {
+      if (billingBlock) {
+        skipped.push({ orderId: order._id, orderNumber: order.orderNumber, reason: billingBlock.message });
+        continue;
+      }
       try {
         const invoice = await convertOrderToInvoice(order, req.companyId, req.body);
         approvedOrders.push({
@@ -299,6 +304,7 @@ router.post('/approve-all', async (req, res, next) => {
           grandTotal: invoice.grandTotal,
         });
       } catch (err) {
+        if (err.billingCode) billingBlock = { code: err.billingCode, message: err.message };
         skipped.push({
           orderId: order._id,
           orderNumber: order.orderNumber,
@@ -307,14 +313,15 @@ router.post('/approve-all', async (req, res, next) => {
       }
     }
 
-    res.json({
+    res.status(billingBlock && !approvedOrders.length ? 409 : 200).json({
+      ...(billingBlock ? { billingBlock } : {}),
       approvedCount: approvedOrders.length,
       approvedOrders,
       skipped,
       message:
         approvedOrders.length > 0
           ? `Approved ${approvedOrders.length} order${approvedOrders.length === 1 ? '' : 's'} into invoices${
-              skipped.length ? `; ${skipped.length} skipped due to stock shortage` : ''
+              skipped.length ? `; ${skipped.length} skipped` : ''
             }.`
           : `No orders could be approved (${skipped[0]?.reason || 'insufficient stock'}).`,
     });
@@ -333,6 +340,7 @@ const handleApproveSingle = async (req, res, next) => {
     const invoice = await convertOrderToInvoice(order, req.companyId, req.body);
     res.status(201).json({ invoice, orderId: order._id });
   } catch (err) {
+    if (err.billingCode) return next(err);
     if (err.statusCode) {
       return res.status(err.statusCode).json({ message: err.message });
     }

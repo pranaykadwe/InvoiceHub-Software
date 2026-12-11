@@ -220,7 +220,8 @@ router.post('/', async (req, res, next) => {
 
     res.status(201).json({ invoice: populated });
   } catch (err) {
-    if (err.statusCode) {
+    if (err.billingCode) return next(err);
+      if (err.statusCode) {
       return res.status(err.statusCode).json({ message: err.message });
     }
     next(err);

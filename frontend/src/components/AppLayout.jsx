@@ -20,6 +20,7 @@ import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 import { formatDate, formatINR } from '../utils/formatters';
 import { compressAvatarImage } from '../utils/avatar';
+import WorkspaceBilling from './WorkspaceBilling';
 import Sidebar, { getCompanyInitials } from './Sidebar';
 
 export default function AppLayout() {
@@ -697,7 +698,9 @@ export default function AppLayout() {
         {/* Page Content */}
         <main className="flex-1 w-full max-w-[1600px] mx-auto px-4 sm:px-8 py-6 flex flex-col">
           <div className="flex-1">
-            <Outlet key={activeCompany?._id || 'none'} />
+            <WorkspaceBilling key={activeCompany?._id || 'none'} companyId={activeCompany?._id}>
+              <Outlet />
+            </WorkspaceBilling>
           </div>
 
           <footer className="mt-10 pt-5 border-t border-slate-200/80 text-center text-xs text-slate-500 no-print">

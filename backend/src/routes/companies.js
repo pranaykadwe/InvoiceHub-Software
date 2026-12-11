@@ -5,6 +5,7 @@ import User from '../models/User.js';
 import Invoice from '../models/Invoice.js';
 import Shop from '../models/Shop.js';
 import Product from '../models/Product.js';
+import { requireActivePlan } from '../services/billing.js';
 import { authenticate } from '../middleware/auth.js';
 import { round2 } from '../utils/gstCalculator.js';
 
@@ -149,6 +150,8 @@ router.post('/:id/users', async (req, res, next) => {
       return res.status(400).json({ message: 'Invalid company ID' });
     }
     const compId = new mongoose.Types.ObjectId(req.params.id);
+    await requireActivePlan(compId);
+    if (req.user.role !== 'admin') return res.status(403).json({ message: 'Only workspace administrators can manage users' });
     const { name, email, role = 'staff', password } = req.body;
     if (!email || !String(email).trim()) {
       return res.status(400).json({ message: 'Email is required' });
@@ -165,7 +168,7 @@ router.post('/:id/users', async (req, res, next) => {
     if (user) {
       await User.updateOne(
         { _id: user._id },
-        { $addToSet: { companies: compId }, $set: { role: validRole } }
+        { $addToSet: { companies: compId } }
       );
       user = await User.findById(user._id).select('name email role isActive');
       return res.status(200).json({ user, assigned: true });
@@ -263,6 +266,7 @@ router.put('/:id', async (req, res, next) => {
       return res.status(403).json({ message: 'Access denied for this company' });
     }
 
+    await requireActivePlan(req.params.id);
     const { _id: _ignoreId, ...safeUpdate } = req.body;
     const updated = await Company.findByIdAndUpdate(
       req.params.id,

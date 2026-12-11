@@ -20,9 +20,25 @@ api.interceptors.request.use((config) => {
   return config;
 });
 
+function notifyBilling(response) {
+  const block = response?.data?.billingBlock || response?.data;
+  if (['PLAN_REQUIRED', 'PLAN_DAY_LIMIT', 'PLAN_MONTH_LIMIT'].includes(block?.code)) {
+    window.dispatchEvent(new CustomEvent('invoicehub:billing-block', { detail: {
+      code: block.code, message: block.message, companyId: response.config.headers['x-company-id'],
+    } }));
+  }
+}
+
 api.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    notifyBilling(response);
+    if (response.config.method === 'post' && (response.data?.invoice || response.data?.approvedCount > 0)) {
+      window.dispatchEvent(new Event('invoicehub:usage-changed'));
+    }
+    return response;
+  },
   (error) => {
+    notifyBilling(error.response);
     if (error.response?.status === 401 && !window.location.pathname.includes('/login')) {
       localStorage.removeItem('invoicehub_token');
       window.location.href = '/login';

@@ -3,6 +3,7 @@ import express from 'express';
 import cors from 'cors';
 import mongoose from 'mongoose';
 import { connectDB, isMemoryDb } from './config/db.js';
+import { billingRoutes, paymentWebhook } from './routes/billing.js';
 import authRoutes from './routes/auth.js';
 import companyRoutes from './routes/companies.js';
 import dashboardRoutes from './routes/dashboard.js';
@@ -45,6 +46,7 @@ app.use(
     allowedHeaders: ['Content-Type', 'Authorization', 'x-company-id'],
   })
 );
+app.use('/api/billing/webhook', express.raw({ type: 'application/json', limit: '256kb' }));
 app.use(express.json({ limit: '5mb' }));
 
 let initPromise = null;
@@ -100,6 +102,8 @@ app.use('/api', async (req, res, next) => {
   }
 });
 
+app.post('/api/billing/webhook', paymentWebhook);
+app.use('/api/billing', billingRoutes);
 app.use('/api/auth', authRoutes);
 app.use('/api/companies', companyRoutes);
 app.use('/api/dashboard', dashboardRoutes);
@@ -123,6 +127,7 @@ app.use('/api/daily-reports', reportRoutes);
 app.use('/api/notifications', notificationRoutes);
 
 app.use((err, req, res, next) => {
+  if (err.billingCode) return res.status(err.statusCode).json({ code: err.billingCode, message: err.message });
   console.error(err);
   if (err.name === 'ValidationError') {
     const messages = Object.values(err.errors || {}).map((e) => e.message);

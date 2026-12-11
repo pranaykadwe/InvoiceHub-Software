@@ -1,3 +1,4 @@
+import ProfileBilling from '../components/ProfileBilling';
 import { useState, useRef } from 'react';
 import { Link } from 'react-router-dom';
 import { ChevronRight, User, Mail, Phone, Shield, Building2, Camera, Trash2 } from 'lucide-react';
@@ -59,6 +60,7 @@ export default function ProfilePage() {
         </p>
       </div>
 
+      <ProfileBilling company={activeCompany} />
       <div className="rounded-xl border border-slate-200/80 bg-white p-5 shadow-sm sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-slate-100 pb-5">
           <div className="flex items-center gap-4">

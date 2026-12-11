@@ -1,3 +1,4 @@
+import { requireActivePlan } from '../services/billing.js';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
 import Company from '../models/Company.js';
@@ -56,6 +57,9 @@ export const requireCompanyScope = async (req, res, next) => {
 
     req.companyId = company._id;
     req.company = company;
+    if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method)) {
+      try { await requireActivePlan(req.companyId); } catch (error) { return next(error); }
+    }
     next();
   } catch (err) {
     return res.status(400).json({ message: 'Invalid x-company-id header' });
