@@ -4,12 +4,13 @@ import StockInward from '../models/StockInward.js';
 import Product from '../models/Product.js';
 import Principal from '../models/Principal.js';
 import StockLedger from '../models/StockLedger.js';
-import { authenticate, requireCompanyScope } from '../middleware/auth.js';
+import { authenticate, requireCompanyScope, protectWrites, inventoryRoles } from '../middleware/auth.js';
 import { round2 } from '../utils/gstCalculator.js';
 
 const router = express.Router();
 
 router.use(authenticate, requireCompanyScope);
+router.use(protectWrites(inventoryRoles));
 
 // GET /api/stock-inward
 router.get('/', async (req, res, next) => {
@@ -90,11 +91,13 @@ router.get('/summary', async (req, res, next) => {
       }
     }
 
-    const [entries, products, principals] = await Promise.all([
+    const [allEntries, products, principals] = await Promise.all([
       StockInward.find(query).populate('principalId', 'name code'),
       Product.find({ companyId: req.companyId }).populate('principalId', 'name code'),
       Principal.find({ companyId: req.companyId }),
     ]);
+
+    const entries = allEntries.filter(entry => !entry.reversedAt);
 
     const productMetaMap = new Map(products.map((p) => [p._id.toString(), p]));
     const principalMetaMap = new Map(principals.map((pr) => [pr._id.toString(), pr.name]));
@@ -444,42 +447,41 @@ router.post('/', async (req, res, next) => {
   }
 });
 
-// DELETE /api/stock-inward/:id — safely reverse added stock & delete entry
+// DELETE remains a compatibility alias, but now records a reversal rather than deleting history.
 router.delete('/:id', async (req, res, next) => {
   try {
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({ message: 'Invalid stock inward ID' });
-    }
+    if (!mongoose.Types.ObjectId.isValid(req.params.id)) return res.status(400).json({ message: 'Invalid stock inward ID' });
+    const entry = await StockInward.findOne({ _id: req.params.id, companyId: req.companyId });
+    if (!entry) return res.status(404).json({ message: 'Stock inward entry not found' });
+    if (entry.reversedAt) return res.json({ message: 'Stock inward was already reversed.', entry, alreadyReversed: true });
 
-    const entry = await StockInward.findOne({
-      _id: req.params.id,
-      companyId: req.companyId,
-    });
-    if (!entry) {
-      return res.status(404).json({ message: 'Stock inward entry not found' });
-    }
-
+    const totals = new Map();
     for (const item of entry.items || []) {
-      const prod = await Product.findOne({ _id: item.productId, companyId: req.companyId });
-      if (prod) {
-        const nextQty = Math.max(0, Number(prod.stockQty || 0) - Number(item.totalUnits || 0));
-        await Product.updateOne(
-          { _id: prod._id, companyId: req.companyId },
-          { $set: { stockQty: nextQty } }
-        );
-      }
+      const key = String(item.productId || '');
+      const units = Number(item.totalUnits);
+      if (!key || !Number.isFinite(units) || units <= 0) return res.status(409).json({ message: 'Invalid historical inward item; reconcile before reversal.' });
+      totals.set(key, (totals.get(key) || 0) + units);
     }
-
-    await StockLedger.deleteMany({
-      companyId: req.companyId,
-      referenceId: entry._id,
-    });
-    await StockInward.deleteOne({ _id: entry._id, companyId: req.companyId });
-
-    res.json({ message: 'Stock inward entry reversed and deleted', deletedId: entry._id });
-  } catch (err) {
-    next(err);
-  }
+    if (!totals.size) return res.status(409).json({ message: 'Inward has no items; reconcile before reversal.' });
+    for (const [productId, units] of [...totals].sort(([a], [b]) => a.localeCompare(b))) {
+      const product = await Product.findOneAndUpdate(
+        { _id: productId, companyId: req.companyId, stockQty: { $gte: units } },
+        { $inc: { stockQty: -units } }, { new: true }
+      );
+      if (!product) return res.status(409).json({ message: 'A product is missing or has insufficient stock. Reconcile inventory before reversal.' });
+      const perCase = Math.max(1, Number(product.unitsPerCase || 1));
+      await StockLedger.create({
+        companyId: req.companyId, productId, type: 'ADJUSTMENT', quantity: units,
+        quantityChange: -units, cases: Math.floor(units / perCase), looseUnits: units % perCase,
+        balanceAfter: product.stockQty, referenceType: 'PURCHASE', referenceId: entry._id,
+        referenceNumber: entry.inwardNumber, remarks: 'Reversal of stock inward',
+      });
+    }
+    entry.reversedAt = new Date();
+    entry.reversedBy = req.user._id;
+    await entry.save();
+    return res.json({ message: 'Stock inward reversed; history retained.', entry, alreadyReversed: false });
+  } catch (err) { next(err); }
 });
 
 export default router;

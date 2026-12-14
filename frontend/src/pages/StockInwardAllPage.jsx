@@ -56,7 +56,8 @@ const getPresetRange = (preset) => {
 };
 
 export default function StockInwardAllPage() {
-  const { activeCompany } = useAuth();
+  const { activeCompany, user } = useAuth();
+  const canReverseInward = ['admin', 'manager', 'staff'].includes(user?.role);
 
   const [entries, setEntries] = useState([]);
   const [principals, setPrincipals] = useState([]);
@@ -210,6 +211,7 @@ export default function StockInwardAllPage() {
     let amount = 0;
     let billTotal = 0;
     for (const e of entries) {
+      if (e.reversedAt) continue;
       amount += Number(e.subtotal || 0);
       billTotal += Number(e.totalAmount || 0);
     }
@@ -276,11 +278,11 @@ export default function StockInwardAllPage() {
         selectedEntry.supplierInvoiceNumber || selectedEntry.inwardNumber || 'entry';
       setSelectedEntry(null);
       setConfirmDelete(false);
-      setSuccessBanner(`Reversed stock and deleted inward ${deletedLabel}.`);
+      setSuccessBanner(`Reversed stock inward ${deletedLabel}; history retained.`);
       setTimeout(() => setSuccessBanner(''), 3500);
       await loadData();
     } catch (err) {
-      setModalError(err?.response?.data?.message || 'Failed to delete stock inward entry.');
+      setModalError(err?.response?.data?.message || 'Failed to reverse stock inward entry.');
     } finally {
       setDeleting(false);
     }
@@ -616,7 +618,7 @@ export default function StockInwardAllPage() {
                       className="cursor-pointer transition-colors hover:bg-slate-50/80"
                     >
                       <td className="whitespace-nowrap px-4 py-3.5 text-slate-700 sm:px-5">
-                        {formatEntryDate(entry.inwardDate || entry.createdAt)}
+                        {formatEntryDate(entry.inwardDate || entry.createdAt)} {entry.reversedAt && <span className="text-red-700"> · Reversed</span>}
                       </td>
                       <td className="px-4 py-3.5 font-medium text-slate-900">
                         {prinName}
@@ -871,19 +873,23 @@ export default function StockInwardAllPage() {
 
             {/* Footer Actions */}
             <div className="flex flex-wrap items-center justify-between gap-2 border-t border-slate-100 pt-3">
-              {!confirmDelete ? (
+              {!canReverseInward ? (
+                <span className="text-xs text-slate-500">Your role cannot reverse stock inward.</span>
+              ) : selectedEntry.reversedAt ? (
+                <span className="text-xs font-medium text-red-700">Reversed — history retained</span>
+              ) : !confirmDelete ? (
                 <button
                   type="button"
                   onClick={() => setConfirmDelete(true)}
                   className="inline-flex h-9 items-center gap-1.5 rounded-lg border border-red-200 bg-white px-3 text-xs font-medium text-red-600 hover:bg-red-50"
                 >
                   <Trash2 className="h-3.5 w-3.5" />
-                  Delete / Reverse Entry
+                  Reverse Entry
                 </button>
               ) : (
                 <div className="flex items-center gap-2">
                   <span className="text-xs font-medium text-red-700">
-                    Reverse added stock & delete?
+                    Reverse stock? The record and history will be retained.
                   </span>
                   <button
                     type="button"
@@ -891,7 +897,7 @@ export default function StockInwardAllPage() {
                     onClick={handleDeleteEntry}
                     className="h-8 rounded-lg bg-red-600 px-3 text-xs font-medium text-white hover:bg-red-700 disabled:opacity-60"
                   >
-                    {deleting ? 'Reversing…' : 'Confirm Delete'}
+                    {deleting ? 'Reversing…' : 'Confirm Reversal'}
                   </button>
                   <button
                     type="button"

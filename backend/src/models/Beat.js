@@ -1,3 +1,4 @@
+import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
 
 const beatSchema = new mongoose.Schema(
@@ -17,4 +18,4 @@ const beatSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-export default mongoose.model('Beat', beatSchema);
+export default defineModel('Beat', beatSchema);

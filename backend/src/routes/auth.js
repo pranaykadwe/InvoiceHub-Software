@@ -1,3 +1,4 @@
+import { accountEnabled } from '../config/hosting.js';
 import crypto from 'node:crypto';
 import express from 'express';
 import jwt from 'jsonwebtoken';
@@ -8,24 +9,6 @@ import { authenticate } from '../middleware/auth.js';
 import { getJwtSecret } from '../utils/jwtSecret.js';
 
 const router = express.Router();
-
-let indexesSynced = false;
-async function ensureUserIndexes() {
-  if (indexesSynced) return;
-  try {
-    const indexes = await User.collection.indexes();
-    const legacyEmailIdx = indexes.find(
-      (idx) => idx.name === 'email_1' && !idx.partialFilterExpression && !idx.sparse
-    );
-    if (legacyEmailIdx) {
-      await User.collection.dropIndex('email_1').catch(() => {});
-    }
-    await User.syncIndexes();
-    indexesSynced = true;
-  } catch {
-    // Retry on next auth operation if DB connection isn't ready yet
-  }
-}
 
 const normalizePhone = (raw) => String(raw || '').replace(/\D/g, '').slice(-10);
 
@@ -51,6 +34,13 @@ async function findUserByIdentifier(rawIdentifier) {
 }
 
 async function createAndDispatchOtp({ phone = '', email = '', channel = 'phone', purpose }) {
+  const fast2smsKey = (process.env.FAST2SMS_API_KEY || '').trim();
+  const localTest = process.env.ALLOW_TEST_OTP === 'true' && !process.env.VERCEL &&
+    process.env.NODE_ENV !== 'production' && ['localhost', '127.0.0.1', '[::1]'].includes(new URL(process.env.DATABASE_URL).hostname);
+  const unavailable = () => Object.assign(new Error('OTP delivery is unavailable. Contact your administrator.'), { statusCode: 503 });
+  if (!localTest && (channel === 'email' || !fast2smsKey)) throw unavailable();
+  // Discard expired codes on issuance and check expiry on every read.
+  await OtpVerification.deleteMany({expiresAt: { $lte: new Date() }});
   const otpCode = crypto.randomInt(100000, 1000000).toString();
   const expiresAt = new Date(Date.now() + 5 * 60 * 1000);
 
@@ -64,13 +54,9 @@ async function createAndDispatchOtp({ phone = '', email = '', channel = 'phone',
   });
 
   if (channel === 'email') {
-    console.log(`[OTP] Email: ${email} -> OTP: ${otpCode}`);
     return { otpCode, smsSent: false };
   }
 
-  console.log(`[OTP] Phone: ${phone} -> OTP: ${otpCode}`);
-
-  const fast2smsKey = (process.env.FAST2SMS_API_KEY || '').trim();
   const fallbackMessage = 'SMS gateway unavailable — using local test OTP';
   if (fast2smsKey) {
     try {
@@ -90,12 +76,12 @@ async function createAndDispatchOtp({ phone = '', email = '', channel = 'phone',
       });
       const smsData = await smsRes.json().catch(() => ({}));
       if (!smsRes.ok || smsData?.return === false) {
-        console.error('[OTP:Fast2SMS Error]', smsRes.status, smsData);
+        if (!localTest) throw unavailable();
         return { otpCode, smsSent: false, fallbackMessage };
       }
       return { otpCode, smsSent: true, fallbackMessage: '' };
-    } catch (gatewayErr) {
-      console.error('[OTP:Fast2SMS Error]', gatewayErr.message);
+    } catch {
+      if (!localTest) throw unavailable();
       return { otpCode, smsSent: false, fallbackMessage };
     }
   }
@@ -105,7 +91,7 @@ async function createAndDispatchOtp({ phone = '', email = '', channel = 'phone',
 
 async function handleResetOtpDispatch({ identifier, rawPhone, rawEmail, requestedChannel }) {
   const user = await findUserByIdentifier(identifier || rawPhone || rawEmail);
-  if (!user) {
+  if (!accountEnabled(user)) {
     return { status: 404, body: { message: 'No account found with that phone number or email' } };
   }
 
@@ -143,8 +129,6 @@ async function handleResetOtpDispatch({ identifier, rawPhone, rawEmail, requeste
       channel,
       hasEmail: Boolean(user.email),
       hasPhone: Boolean(user.phone),
-      phone: user.phone || '',
-      email: user.email || '',
       ...(smsSent ? {} : { devOtp: otpCode }),
     },
   };
@@ -178,7 +162,6 @@ const formatUserResponse = async (user) => {
 // POST /api/auth/send-otp
 router.post('/send-otp', async (req, res, next) => {
   try {
-    await ensureUserIndexes();
     const {
       phone: rawPhone,
       email: rawEmail,
@@ -282,7 +265,7 @@ router.post('/login', async (req, res, next) => {
     }
 
     const user = await findUserByIdentifier(rawId);
-    if (!user || !(await user.comparePassword(password))) {
+    if (!accountEnabled(user) || typeof password !== 'string' || !(await user.comparePassword(password))) {
       return res.status(401).json({ message: 'Invalid phone/email or password' });
     }
 
@@ -296,9 +279,7 @@ router.post('/login', async (req, res, next) => {
 
 // POST /api/auth/register
 router.post('/register', async (req, res, next) => {
-  let createdCompanyId = null;
   try {
-    await ensureUserIndexes();
     const { name, fullName, phone: rawPhone, email: rawEmail, password, companyName, gstin, stateCode, stateName, otp } =
       req.body ?? {};
     const resolvedName = String(name || fullName || '').trim();
@@ -326,31 +307,17 @@ router.post('/register', async (req, res, next) => {
       }
     }
 
-    // Verify 6-digit phone OTP (either passed directly or verified within last 10 mins via /verify-otp)
+    // A prior verification for a phone alone cannot identify this browser.
     const cleanOtp = String(otp || '').trim();
-    let otpRecord = null;
-    if (cleanOtp) {
-      if (!/^\d{6}$/.test(cleanOtp)) {
-        return res.status(400).json({ message: 'Please enter a valid 6-digit OTP' });
-      }
-      otpRecord = await OtpVerification.findOne({
-        phone: normPhone,
-        purpose: 'REGISTER',
-        expiresAt: { $gt: new Date() },
-        verifiedAt: null,
-      }).sort({ createdAt: -1 });
-      if (!otpRecord || otpRecord.otpHash !== hashOtp(cleanOtp)) {
-        return res.status(400).json({ message: 'Invalid or expired phone OTP' });
-      }
-    } else {
-      otpRecord = await OtpVerification.findOne({
-        phone: normPhone,
-        purpose: 'REGISTER',
-        verifiedAt: { $gte: new Date(Date.now() - 10 * 60 * 1000) },
-      }).sort({ createdAt: -1 });
-      if (!otpRecord) {
-        return res.status(400).json({ message: 'Phone OTP verification is required' });
-      }
+    if (!/^\d{6}$/.test(cleanOtp)) {
+      return res.status(400).json({ message: 'Enter your 6-digit phone OTP' });
+    }
+    const otpRecord = await OtpVerification.findOne({
+      phone: normPhone, channel: 'phone', purpose: 'REGISTER',
+      expiresAt: { $gt: new Date() }, verifiedAt: null,
+    }).sort({ createdAt: -1 });
+    if (!otpRecord || otpRecord.otpHash !== hashOtp(cleanOtp)) {
+      return res.status(400).json({ message: 'Invalid or expired phone OTP' });
     }
 
     const company = await Company.create({
@@ -362,7 +329,6 @@ router.post('/register', async (req, res, next) => {
       invoicePrefix: 'INV',
       nextInvoiceSeq: 1001,
     });
-    createdCompanyId = company._id;
 
     const user = await User.create({
       name: resolvedName,
@@ -375,18 +341,13 @@ router.post('/register', async (req, res, next) => {
       companies: [company._id],
     });
 
-    if (!otpRecord.verifiedAt) {
-      otpRecord.verifiedAt = new Date();
-      await otpRecord.save();
-    }
+    otpRecord.verifiedAt = new Date();
+    await otpRecord.save();
 
     const token = signToken(user);
     const userData = await formatUserResponse(user);
     res.status(201).json({ token, user: userData });
   } catch (err) {
-    if (createdCompanyId) {
-      await Company.deleteOne({ _id: createdCompanyId }).catch(() => {});
-    }
     next(err);
   }
 });
@@ -423,12 +384,14 @@ router.post('/reset-password', async (req, res, next) => {
     }
 
     const user = await findUserByIdentifier(identifier || rawPhone || rawEmail);
-    if (!user) {
+    if (!accountEnabled(user)) {
       return res.status(404).json({ message: 'Account not found' });
     }
 
     const channel = requestedChannel === 'email' ? 'email' : 'phone';
+    if (!user[channel]) return res.status(400).json({ message: 'Invalid or expired OTP' });
     const otpQuery = {
+      channel,
       purpose: 'RESET_PASSWORD',
       expiresAt: { $gt: new Date() },
       verifiedAt: null,

@@ -1,3 +1,4 @@
+import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
 
 const paymentSchema = new mongoose.Schema(
@@ -18,4 +19,4 @@ const paymentSchema = new mongoose.Schema(
 
 paymentSchema.index({ companyId: 1, paymentDate: -1 });
 
-export default mongoose.model('Payment', paymentSchema);
+export default defineModel('Payment', paymentSchema);

@@ -82,7 +82,8 @@ const getPaymentBadgeLabel = (inv) => {
 };
 
 export default function InvoicesPage() {
-  const { activeCompany } = useAuth();
+  const { activeCompany, user } = useAuth();
+  const canRecordPayments = ['admin', 'manager', 'staff', 'accountant'].includes(user?.role);
   const navigate = useNavigate();
   const { id: routeInvoiceId } = useParams();
   const [searchParams] = useSearchParams();
@@ -93,6 +94,7 @@ export default function InvoicesPage() {
   const [beats, setBeats] = useState([]);
   const [salesmen, setSalesmen] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [bulkPaying, setBulkPaying] = useState(false);
 
   const filterStorageKey = activeCompany?._id ? `invoicehub_inv_filter_${activeCompany._id}` : null;
 
@@ -418,36 +420,36 @@ export default function InvoicesPage() {
   const handleCancelInvoice = async (invId) => {
     if (!window.confirm('Cancel this invoice and restore stock?')) return;
     try {
-      await api.patch(`/invoices/${invId}`, { status: 'CANCELLED' });
+      await api.patch(`/invoices/${invId}/cancel`, {});
       await loadData();
     } catch (err) {
       alert(err.response?.data?.message || 'Failed to cancel invoice');
     }
   };
 
-  const handleDeleteInvoice = async (invId) => {
-    if (!window.confirm('Permanently delete this invoice and restore stock?')) return;
-    try {
-      await api.delete(`/invoices/${invId}`);
-      setSelectedIds((prev) => {
-        const next = new Set(prev);
-        next.delete(invId);
-        return next;
-      });
-      await loadData();
-    } catch (err) {
-      alert(err.response?.data?.message || 'Failed to delete invoice');
-    }
-  };
-
   const handleBulkMarkPaid = async () => {
     const ids = Array.from(selectedIds);
-    for (const id of ids) {
-      await api.patch(`/invoices/${id}`, { status: 'PAID', mode: 'Cash' }).catch(() => {});
+    if (!ids.length || bulkPaying || !canRecordPayments) return;
+    const failed = [];
+    setBulkPaying(true);
+    try {
+      for (const id of ids) {
+        try {
+          await api.patch(`/invoices/${id}`, { status: 'PAID', mode: 'Cash' });
+        } catch (err) {
+          const number = invoices.find((invoice) => invoice._id === id)?.invoiceNumber || id;
+          failed.push({ id, number, message: err.response?.data?.message || 'Request failed' });
+        }
+      }
+      setMoreToolbarOpen(false);
+      setSelectedIds(new Set(failed.map((item) => item.id)));
+      await loadData();
+      if (failed.length) {
+        alert(`${ids.length - failed.length} marked paid; ${failed.length} failed. Failed invoices remain selected.\n${failed.map((item) => `${item.number}: ${item.message}`).join('\n')}`);
+      }
+    } finally {
+      setBulkPaying(false);
     }
-    setMoreToolbarOpen(false);
-    setSelectedIds(new Set());
-    await loadData();
   };
 
   // Pagination range numbers
@@ -954,14 +956,14 @@ export default function InvoicesPage() {
               </button>
               {moreToolbarOpen && (
                 <div className="absolute right-0 mt-1.5 w-48 bg-white border border-slate-200 rounded-xl shadow-xl py-1.5 z-40 text-xs">
-                  <button
+                  {canRecordPayments && <button
                     type="button"
-                    disabled={selectedIds.size === 0}
+                    disabled={selectedIds.size === 0 || bulkPaying}
                     onClick={handleBulkMarkPaid}
                     className="w-full px-3.5 py-2 text-left hover:bg-slate-50 font-medium text-slate-700 disabled:opacity-45"
                   >
-                    Mark Selected Paid
-                  </button>
+                    {bulkPaying ? 'Marking paid…' : 'Mark Selected Paid'}
+                  </button>}
                   <button
                     type="button"
                     disabled={selectedIds.size === 0}
@@ -1162,7 +1164,7 @@ export default function InvoicesPage() {
                             onMouseDown={(e) => e.stopPropagation()}
                             className="absolute right-4 mt-1 w-40 bg-white border border-slate-200 rounded-xl shadow-xl py-1 z-40 text-left text-xs"
                           >
-                            {normStatus !== 'Paid' && normStatus !== 'Cancelled' && (
+                            {canRecordPayments && normStatus !== 'Paid' && normStatus !== 'Cancelled' && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1175,7 +1177,7 @@ export default function InvoicesPage() {
                                 Mark Paid
                               </button>
                             )}
-                            {normStatus !== 'Cancelled' && (
+                            {normStatus !== 'Cancelled' && Number(inv.amountPaid || 0) === 0 && ['admin', 'manager'].includes(user?.role) && (
                               <button
                                 type="button"
                                 onClick={() => {
@@ -1188,17 +1190,6 @@ export default function InvoicesPage() {
                                 Cancel Bill
                               </button>
                             )}
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setRowMenuId(null);
-                                handleDeleteInvoice(inv._id);
-                              }}
-                              className="w-full px-3 py-2 hover:bg-rose-50 flex items-center gap-2 text-[#8B1D24] font-medium"
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                              Delete
-                            </button>
                           </div>
                         )}
                       </td>

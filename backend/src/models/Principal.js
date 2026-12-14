@@ -1,3 +1,4 @@
+import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
 
 const principalSchema = new mongoose.Schema(
@@ -16,4 +17,4 @@ const principalSchema = new mongoose.Schema(
   { timestamps: true }
 );
 
-export default mongoose.model('Principal', principalSchema);
+export default defineModel('Principal', principalSchema);

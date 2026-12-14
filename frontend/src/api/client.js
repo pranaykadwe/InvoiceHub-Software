@@ -1,7 +1,7 @@
 import axios from 'axios';
 
 const api = axios.create({
-  baseURL: '/api',
+  baseURL: import.meta.env.VITE_API_BASE_URL?.replace(/\/+$/, '') || '/api',
   headers: {
     'Content-Type': 'application/json',
   },
@@ -14,7 +14,7 @@ api.interceptors.request.use((config) => {
   if (token) {
     config.headers.Authorization = `Bearer ${token}`;
   }
-  if (activeCompanyId) {
+  if (activeCompanyId && !config.headers['x-company-id']) {
     config.headers['x-company-id'] = activeCompanyId;
   }
   return config;

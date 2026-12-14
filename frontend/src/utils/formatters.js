@@ -73,14 +73,16 @@ export const INDIAN_STATES = [
   { code: '97', name: 'Other Territory' },
 ];
 
+// Prevent untrusted spreadsheet cells from being interpreted as formulas.
+export const escapeCSVCell = (cell) => {
+  let str = String(cell ?? '');
+  if (typeof cell === 'string' && /^[\s\u0000-\u001f]*[=+@-]/.test(str)) str = "'" + str;
+  if (/[",\r\n]/.test(str)) return `"${str.replace(/"/g, '""')}"`;
+  return str;
+};
+
 export const downloadCSV = (filename, headers, rows) => {
-  const escapeCell = (cell) => {
-    const str = String(cell ?? '');
-    if (str.includes(',') || str.includes('"') || str.includes('\n')) {
-      return `"${str.replace(/"/g, '""')}"`;
-    }
-    return str;
-  };
+  const escapeCell = escapeCSVCell;
   const csv = [headers.map(escapeCell).join(','), ...rows.map((r) => r.map(escapeCell).join(','))].join('\n');
   const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
   const url = URL.createObjectURL(blob);

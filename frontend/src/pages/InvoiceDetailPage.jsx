@@ -79,7 +79,7 @@ const getStatusBadge = (invoice) => {
 export default function InvoiceDetailPage() {
   const { id } = useParams();
   const navigate = useNavigate();
-  const { activeCompany } = useAuth();
+  const { activeCompany, user } = useAuth();
 
   const [invoice, setInvoice] = useState(null);
   const [company, setCompany] = useState(null);
@@ -149,20 +149,27 @@ export default function InvoiceDetailPage() {
     loadInvoice();
   }, [loadInvoice]);
 
-  const token = localStorage.getItem('invoicehub_token') || '';
-  const companyIdParam =
-    activeCompany?._id || localStorage.getItem('invoicehub_company_id') || '';
-
-  const pdfPreviewUrl = invoice
-    ? `/api/invoices/${invoice._id}/pdf?preview=1&v=${pdfNonce}&token=${encodeURIComponent(
-        token
-      )}&_company=${encodeURIComponent(companyIdParam)}#view=FitH`
-    : '';
-  const pdfDownloadUrl = invoice
-    ? `/api/invoices/${invoice._id}/pdf?download=1&token=${encodeURIComponent(
-        token
-      )}&_company=${encodeURIComponent(companyIdParam)}`
-    : '';
+  const [pdfPreviewUrl, setPdfPreviewUrl] = useState('');
+  const pdfInvoiceId = invoice?._id;
+  const activeCompanyId = activeCompany?._id || '';
+  useEffect(() => {
+    if (!pdfInvoiceId) { setPdfPreviewUrl(''); return undefined; }
+    let current = true;
+    let objectUrl = '';
+    setPdfPreviewUrl('');
+    api.get(`/invoices/${pdfInvoiceId}/pdf`, {
+      params: { preview: 1 }, responseType: 'blob',
+      ...(activeCompanyId ? { headers: { 'x-company-id': activeCompanyId } } : {}),
+    }).then(({ data }) => {
+      if (!current) return;
+      objectUrl = URL.createObjectURL(data);
+      setPdfPreviewUrl(objectUrl);
+    }).catch(() => {
+      if (current) setErrorBanner('Could not load the invoice PDF. Please try again.');
+    });
+    return () => { current = false; if (objectUrl) URL.revokeObjectURL(objectUrl); };
+  }, [pdfInvoiceId, activeCompanyId, pdfNonce]);
+  const pdfDownloadUrl = pdfPreviewUrl;
 
   const handlePrint = () => {
     try {
@@ -281,7 +288,8 @@ export default function InvoiceDetailPage() {
   const principalName = invoice.principalId?.name || company?.name || '—';
   const companyName = company?.name || activeCompany?.name || '—';
   const isCancelled = invoice.status === 'CANCELLED';
-  const canRecordPayment = !isCancelled && Number(invoice.balanceDue || 0) > 0;
+  const canCancelInvoice = !isCancelled && Number(invoice.amountPaid || 0) === 0 && ['admin', 'manager'].includes(user?.role);
+  const canRecordPayment = ['admin', 'manager', 'staff', 'accountant'].includes(user?.role) && !isCancelled && Number(invoice.balanceDue || 0) > 0;
 
   let totalCases = 0;
   let totalLoose = 0;
@@ -346,7 +354,8 @@ export default function InvoiceDetailPage() {
           </button>
 
           <a
-            href={pdfDownloadUrl}
+            href={pdfDownloadUrl || undefined}
+            aria-disabled={!pdfDownloadUrl}
             download={`${invoice.invoiceNumber}.pdf`}
             className="inline-flex h-10 items-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
           >
@@ -381,7 +390,8 @@ export default function InvoiceDetailPage() {
             {moreMenuOpen && (
               <div className="absolute right-0 top-full z-40 mt-1.5 w-48 rounded-xl border border-slate-200 bg-white py-1 shadow-lg">
                 <a
-                  href={pdfPreviewUrl}
+                  href={pdfPreviewUrl || undefined}
+                  aria-disabled={!pdfPreviewUrl}
                   target="_blank"
                   rel="noopener noreferrer"
                   onClick={() => setMoreMenuOpen(false)}
@@ -414,7 +424,7 @@ export default function InvoiceDetailPage() {
                   <Copy className="h-3.5 w-3.5 text-slate-400" />
                   Repeat this order
                 </button>
-                {!isCancelled && (
+                {canCancelInvoice && (
                   <button
                     type="button"
                     onClick={() => {
@@ -453,7 +463,7 @@ export default function InvoiceDetailPage() {
         <div className="card overflow-hidden">
           <iframe
             ref={iframeRef}
-            src={pdfPreviewUrl}
+            src={pdfPreviewUrl || undefined}
             title={`Invoice ${invoice.invoiceNumber}`}
             className="h-[78dvh] min-h-[480px] w-full border-0 bg-slate-100"
           />
@@ -565,7 +575,8 @@ export default function InvoiceDetailPage() {
 
             <div className="mt-4 grid gap-2">
               <a
-                href={pdfPreviewUrl}
+                href={pdfPreviewUrl || undefined}
+                  aria-disabled={!pdfPreviewUrl}
                 target="_blank"
                 rel="noopener noreferrer"
                 className="inline-flex h-10 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 transition-colors hover:bg-slate-50"
@@ -593,7 +604,7 @@ export default function InvoiceDetailPage() {
                 Repeat this order
               </button>
 
-              {!isCancelled && (
+              {canCancelInvoice && (
                 <button
                   type="button"
                   onClick={() => setCancelOpen(true)}

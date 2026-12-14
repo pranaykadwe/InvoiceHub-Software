@@ -1,5 +1,4 @@
 import { useState, useRef } from 'react';
-import * as XLSX from 'xlsx';
 import {
   Upload,
   Download,
@@ -75,6 +74,8 @@ export default function SpreadsheetImportModal({
     if (!file) return;
     setParseError('');
     try {
+      // Load the spreadsheet parser only when an import is actually started.
+      const XLSX = await import('xlsx');
       const buffer = await file.arrayBuffer();
       const workbook = XLSX.read(buffer, { type: 'array' });
       const firstSheetName = workbook.SheetNames[0];

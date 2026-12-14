@@ -26,14 +26,20 @@ import Modal from '../components/Modal';
 import SpreadsheetImportModal from '../components/SpreadsheetImportModal';
 
 export default function ProductsPage() {
-  const { activeCompany } = useAuth();
+  const { activeCompany, user } = useAuth();
+  const canManageInventory = ['admin', 'manager', 'staff'].includes(user?.role);
 
   const [products, setProducts] = useState([]);
   const [principals, setPrincipals] = useState([]);
   const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
+  const [pagination, setPagination] = useState({ total: 0, totalPages: 0 });
+  const [productStats, setProductStats] = useState({ totalCount: 0, activeCount: 0, inactiveCount: 0, principalsCount: 0 });
+  const requestSequence = useRef(0);
 
   // Filters
   const [searchQuery, setSearchQuery] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
   const [principalFilter, setPrincipalFilter] = useState('ALL');
   const [statusFilter, setStatusFilter] = useState('ALL'); // 'ALL' | 'ACTIVE' | 'INACTIVE'
 
@@ -61,109 +67,54 @@ export default function ProductsPage() {
     return () => document.removeEventListener('mousedown', handleOutside);
   }, []);
 
+  useEffect(() => { const timer = setTimeout(() => setDebouncedSearch(searchQuery), 250); return () => clearTimeout(timer); }, [searchQuery]);
+
+  const productParams = useMemo(() => ({
+    search: debouncedSearch.trim() || undefined,
+    principalId: principalFilter !== 'ALL' ? principalFilter : undefined,
+    status: statusFilter !== 'ALL' ? statusFilter : undefined,
+    sortBy: sortField,
+    sortDir,
+  }), [debouncedSearch, principalFilter, statusFilter, sortField, sortDir]);
+
   const loadProducts = useCallback(async () => {
+    const sequence = ++requestSequence.current;
     setLoading(true);
+    setLoadError('');
     try {
-      const { data } = await api.get('/products');
+      const { data } = await api.get('/products', { params: { ...productParams, page: currentPage, pageSize } });
+      if (sequence !== requestSequence.current) return;
+      if (!data.pagination || !data.stats) throw new Error('Product paging is unavailable. Update the backend before using this screen.');
       setProducts(data.products || []);
       setPrincipals(data.principals || []);
+      setPagination(data.pagination || { total: 0, totalPages: 0 });
+      setProductStats(data.stats || { totalCount: 0, activeCount: 0, inactiveCount: 0, principalsCount: 0 });
+      const lastPage = Math.max(1, data.pagination?.totalPages || 1);
+      if (currentPage > lastPage) setCurrentPage(lastPage);
     } catch (err) {
-      console.error(err);
+      if (sequence === requestSequence.current) setLoadError(err.response?.data?.message || err.message || 'Failed to load products.');
     } finally {
-      setLoading(false);
+      if (sequence === requestSequence.current) setLoading(false);
     }
-  }, [activeCompany?._id]);
+  }, [activeCompany?._id, productParams, currentPage, pageSize]);
 
-  useEffect(() => {
-    loadProducts();
-  }, [loadProducts]);
+  useEffect(() => { loadProducts(); }, [loadProducts]);
 
-  // KPI Metrics
-  const kpis = useMemo(() => {
-    let activeCount = 0;
-    let inactiveCount = 0;
-    const distinctPrincipalIds = new Set();
-
-    for (const p of products) {
-      if (p.isActive === false) inactiveCount += 1;
-      else activeCount += 1;
-      if (p.principalId?._id) distinctPrincipalIds.add(p.principalId._id);
-    }
-
-    const totalCount = products.length;
-    const activePct = totalCount > 0 ? Math.round((activeCount / totalCount) * 100) : 0;
-    const principalsCount = Math.max(principals.length, distinctPrincipalIds.size);
-
-    return {
-      totalCount,
-      activeCount,
-      inactiveCount,
-      activePct,
-      principalsCount,
-    };
-  }, [products, principals]);
-
-  // Filtered & Sorted list
-  const filteredProducts = useMemo(() => {
-    const q = searchQuery.trim().toLowerCase();
-
-    const list = products.filter((p) => {
-      if (statusFilter === 'ACTIVE' && p.isActive === false) return false;
-      if (statusFilter === 'INACTIVE' && p.isActive !== false) return false;
-
-      if (principalFilter !== 'ALL') {
-        const prId = p.principalId?._id || p.principalId || '';
-        if (String(prId) !== principalFilter) return false;
-      }
-
-      if (q) {
-        const match =
-          (p.sku || '').toLowerCase().includes(q) ||
-          (p.name || '').toLowerCase().includes(q) ||
-          (p.hsnCode || '').toLowerCase().includes(q);
-        if (!match) return false;
-      }
-
-      return true;
-    });
-
-    const getVal = (p) => {
-      switch (sortField) {
-        case 'sku':
-          return (p.sku || '').toLowerCase();
-        case 'mrp':
-          return Number(p.mrp || 0);
-        case 'rate':
-          return Number(p.rate || 0);
-        case 'status':
-          return p.isActive === false ? 1 : 0;
-        case 'name':
-        default:
-          return (p.name || '').toLowerCase();
-      }
-    };
-
-    return [...list].sort((a, b) => {
-      const av = getVal(a);
-      const bv = getVal(b);
-      if (av < bv) return sortDir === 'asc' ? -1 : 1;
-      if (av > bv) return sortDir === 'asc' ? 1 : -1;
-      return 0;
-    });
-  }, [products, searchQuery, principalFilter, statusFilter, sortField, sortDir]);
+  const kpis = useMemo(() => ({
+    ...productStats,
+    activePct: productStats.totalCount ? Math.round(productStats.activeCount / productStats.totalCount * 100) : 0,
+  }), [productStats]);
 
   useEffect(() => {
     setCurrentPage(1);
     setSelectedIds(new Set());
-  }, [searchQuery, principalFilter, statusFilter, pageSize]);
+  }, [searchQuery, principalFilter, statusFilter, pageSize, activeCompany?._id]);
+  useEffect(() => { setCurrentPage(1); }, [sortField, sortDir]);
 
-  const totalPages = Math.max(1, Math.ceil(filteredProducts.length / pageSize));
+  const totalPages = Math.max(1, pagination.totalPages || 0);
   const safePage = Math.min(currentPage, totalPages);
   const startIndex = (safePage - 1) * pageSize;
-  const paginatedProducts = useMemo(
-    () => filteredProducts.slice(startIndex, startIndex + pageSize),
-    [filteredProducts, startIndex, pageSize]
-  );
+  const paginatedProducts = products;
 
   const allOnPageSelected =
     paginatedProducts.length > 0 && paginatedProducts.every((p) => selectedIds.has(p._id));
@@ -203,10 +154,20 @@ export default function ProductsPage() {
     setStatusFilter('ALL');
   };
 
-  const handleExport = (onlySelected = false) => {
-    const rows = onlySelected
-      ? filteredProducts.filter((p) => selectedIds.has(p._id))
-      : filteredProducts;
+  const handleExport = async (onlySelected = false) => {
+    let rows;
+    try {
+      // Export is intentionally independent of the visible page.
+      const { data } = await api.get('/products', { params: productParams });
+      rows = onlySelected ? (data.products || []).filter((p) => selectedIds.has(p._id)) : (data.products || []);
+      if (onlySelected && rows.length !== selectedIds.size) {
+        alert('Some selected products no longer match the current filters. Refresh your selection before exporting.');
+        return;
+      }
+    } catch (err) {
+      alert(err.response?.data?.message || 'Failed to export products.');
+      return;
+    }
     downloadCSV(
       `Products-${activeCompany?.invoicePrefix || 'Catalog'}.csv`,
       ['Code', 'Product Name', 'HSN', 'Principal', 'MRP', 'Rate', 'GST %', 'Pcs/Case', 'Unit', 'Stock Qty', 'Status'],
@@ -239,12 +200,12 @@ export default function ProductsPage() {
 
   const handleDeleteProduct = async (prod) => {
     setRowMenuId(null);
-    if (!window.confirm(`Delete "${prod.name}"?`)) return;
+    if (!window.confirm(`Archive "${prod.name}"? It will remain in transaction history.`)) return;
     try {
       await api.delete(`/products/${prod._id}`);
       await loadProducts();
     } catch (err) {
-      alert(err.response?.data?.message || 'Failed to delete product');
+      alert(err.response?.data?.message || 'Failed to archive product');
     }
   };
 
@@ -260,8 +221,8 @@ export default function ProductsPage() {
     return pages;
   }, [totalPages, safePage]);
 
-  const showingFrom = filteredProducts.length === 0 ? 0 : startIndex + 1;
-  const showingTo = Math.min(startIndex + pageSize, filteredProducts.length);
+  const showingFrom = pagination.total === 0 ? 0 : startIndex + 1;
+  const showingTo = Math.min(startIndex + pageSize, pagination.total);
 
   const SortButton = ({ field, children }) => (
     <button
@@ -319,7 +280,7 @@ export default function ProductsPage() {
                   onClick={() => handleExport(false)}
                   className="flex w-full cursor-pointer items-center rounded-lg px-3 py-2 text-left text-xs font-medium text-slate-700 hover:bg-slate-50"
                 >
-                  Export Filtered ({filteredProducts.length}) CSV
+                  Export Filtered ({pagination.total}) CSV
                 </button>
                 <button
                   type="button"
@@ -333,6 +294,7 @@ export default function ProductsPage() {
             )}
           </div>
 
+          {canManageInventory && <>
           {/* Import Button */}
           <button
             type="button"
@@ -351,8 +313,11 @@ export default function ProductsPage() {
             <Plus className="h-4 w-4" />
             Add Product
           </Link>
+          </>}
         </div>
       </div>
+
+      {loadError && <p role="alert" className="mb-3 rounded-lg bg-red-50 p-3 text-sm text-red-700">{loadError}</p>}
 
       {importBanner && (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-sm text-emerald-900">
@@ -616,6 +581,7 @@ export default function ProductsPage() {
 
                       <td className="px-4 py-3 text-right">
                         <div className="relative inline-flex items-center gap-1">
+{canManageInventory && (
                           <Link
                             to={`/products/${prod._id}/edit`}
                             title="Edit product"
@@ -623,6 +589,7 @@ export default function ProductsPage() {
                           >
                             <Pencil className="h-4 w-4" />
                           </Link>
+)}
 
                           <div className="relative" onMouseDown={(e) => e.stopPropagation()}>
                             <button
@@ -648,6 +615,7 @@ export default function ProductsPage() {
                                   <Eye className="h-3.5 w-3.5" />
                                   View Details
                                 </button>
+{canManageInventory && (
                                 <button
                                   type="button"
                                   onClick={() => handleToggleActive(prod)}
@@ -656,14 +624,17 @@ export default function ProductsPage() {
                                   <Power className="h-3.5 w-3.5" />
                                   {isActive ? 'Mark Inactive' : 'Mark Active'}
                                 </button>
+)}
+{canManageInventory && (
                                 <button
                                   type="button"
                                   onClick={() => handleDeleteProduct(prod)}
                                   className="flex w-full cursor-pointer items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-red-600 hover:bg-red-50"
                                 >
                                   <Trash2 className="h-3.5 w-3.5" />
-                                  Delete
+                                  Archive
                                 </button>
+)}
                               </div>
                             )}
                           </div>
@@ -724,6 +695,7 @@ export default function ProductsPage() {
                   </div>
 
                   <div className="flex items-center justify-end gap-2 pt-1">
+{canManageInventory && (
                     <Link
                       to={`/products/${prod._id}/edit`}
                       className="inline-flex h-8 items-center gap-1 rounded-lg border border-slate-200 px-2.5 text-xs font-medium text-slate-700"
@@ -731,6 +703,7 @@ export default function ProductsPage() {
                       <Pencil className="h-3.5 w-3.5" />
                       Edit
                     </Link>
+)}
                   </div>
                 </div>
               );
@@ -757,7 +730,7 @@ export default function ProductsPage() {
               <span>entries</span>
             </label>
             <span className="text-slate-500">
-              Showing {showingFrom} to {showingTo} of {filteredProducts.length} entries
+              Showing {showingFrom} to {showingTo} of {pagination.total} entries
             </span>
           </div>
 
@@ -867,6 +840,7 @@ export default function ProductsPage() {
               >
                 Close
               </button>
+{canManageInventory && (
               <Link
                 to={`/products/${detailProduct._id}/edit`}
                 className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#8B1D24] px-4 text-xs font-medium text-white shadow-sm hover:bg-[#73161C]"
@@ -874,6 +848,7 @@ export default function ProductsPage() {
                 <Pencil className="h-3.5 w-3.5" />
                 Edit Product
               </Link>
+)}
             </div>
           </div>
         )}

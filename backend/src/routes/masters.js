@@ -1,5 +1,6 @@
 import express from 'express';
 import Product from '../models/Product.js';
+import { recordOpeningStock } from '../services/openingStock.js';
 import Principal from '../models/Principal.js';
 import Salesman from '../models/Salesman.js';
 import Beat from '../models/Beat.js';
@@ -7,11 +8,12 @@ import Vehicle from '../models/Vehicle.js';
 import Shop from '../models/Shop.js';
 import { enrichPrincipals } from './principals.js';
 import { enrichSalesmen, enrichBeats, enrichVehicles } from './logistics.js';
-import { authenticate, requireCompanyScope } from '../middleware/auth.js';
+import { authenticate, requireCompanyScope, protectWrites, inventoryRoles } from '../middleware/auth.js';
 
 const router = express.Router();
 
 router.use(authenticate, requireCompanyScope);
+router.use('/products', protectWrites(inventoryRoles));
 
 const cleanOptionalId = (val) => (val && String(val).trim() !== '' ? val : null);
 
@@ -42,6 +44,7 @@ const registerCrud = ({
     try {
       const body = transformBody ? transformBody(req.body) : req.body;
       const created = await Model.create({ ...body, companyId: req.companyId });
+      if (Model === Product) await recordOpeningStock(created, req.companyId);
       let item = created;
       if (populate) {
         item = await Model.findById(created._id).populate(populate);
@@ -59,6 +62,16 @@ const registerCrud = ({
   router.put(`${path}/:id`, async (req, res, next) => {
     try {
       const { companyId: _ignore, ...raw } = req.body;
+      if (Model === Product) {
+        const current = await Product.findOne({ _id: req.params.id, companyId: req.companyId });
+        if (!current) return res.status(404).json({ message: 'Record not found' });
+        if ((raw.stockQty !== undefined && Number(raw.stockQty) !== Number(current.stockQty || 0)) ||
+            (raw.stockTracked !== undefined && raw.stockTracked !== current.stockTracked)) {
+          return res.status(409).json({ message: 'Use a stock adjustment or stock inward to change inventory.' });
+        }
+        delete raw.stockQty;
+        delete raw.stockTracked;
+      }
       const safeBody = transformBody ? transformBody(raw) : raw;
       let query = Model.findOneAndUpdate(
         { _id: req.params.id, companyId: req.companyId },
@@ -82,11 +95,14 @@ const registerCrud = ({
 
   router.delete(`${path}/:id`, async (req, res, next) => {
     try {
-      const deleted = await Model.findOneAndDelete({ _id: req.params.id, companyId: req.companyId });
+      // Products retain invoice and stock history even through this legacy alias.
+      const deleted = Model === Product
+        ? await Model.findOneAndUpdate({ _id: req.params.id, companyId: req.companyId }, { $set: { isActive: false } }, { new: true })
+        : await Model.findOneAndDelete({ _id: req.params.id, companyId: req.companyId });
       if (!deleted) {
         return res.status(404).json({ message: 'Record not found' });
       }
-      res.json({ message: 'Deleted successfully' });
+      res.json({ message: Model === Product ? 'Product archived' : 'Deleted successfully' });
     } catch (err) {
       next(err);
     }

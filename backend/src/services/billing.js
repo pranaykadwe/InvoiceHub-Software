@@ -1,3 +1,5 @@
+import { database } from '../config/postgres.js';
+import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
 import PlanPayment, { plans } from '../models/PlanPayment.js';
 
@@ -6,7 +8,7 @@ const usageSchema = new mongoose.Schema({
   total: { type: Number, default: 0 },
   days: { type: Map, of: Number },
 });
-export const InvoiceUsage = mongoose.model('InvoiceUsage', usageSchema);
+export const InvoiceUsage = defineModel('InvoiceUsage', usageSchema);
 
 const calendar = new Intl.DateTimeFormat('en-CA', {
   timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
@@ -55,19 +57,10 @@ export async function reserveInvoice(companyId, now = new Date()) {
   const plan = await requireActivePlan(companyId, now);
   const { id, day } = usageKey(companyId, now);
   const field = 'days.' + day;
-  // Use MongoDB's built-in unique _id index, including on standalone servers.
-  try {
-    await InvoiceUsage.updateOne({ _id: id }, { $setOnInsert: { total: 0 } }, { upsert: true });
-  } catch (error) {
-    if (error.code !== 11000) throw error;
-  }
-  const { modifiedCount } = await InvoiceUsage.updateOne({
-    _id: id, total: { $lt: plan.monthly },
-    $or: [{ [field]: { $exists: false } }, { [field]: { $lt: plan.daily } }],
-  }, { $inc: { total: 1, [field]: 1 } });
-  if (modifiedCount) return { id, field };
-  const usage = await InvoiceUsage.findById(id).lean();
-  if (usage?.total >= plan.monthly) throw blocked('PLAN_MONTH_LIMIT', 'This workspace has reached its monthly invoice limit. Choose a higher allowance or issue the invoice next month.');
+  const {rows} = await database().query(
+    'SELECT invoicehub.reserve_invoice($1,$2,$3,$4) AS result', [String(companyId),now,plan.daily,plan.monthly]);
+  if (rows[0].result === 'OK') return { id, field };
+  if (rows[0].result === 'PLAN_MONTH_LIMIT') throw blocked('PLAN_MONTH_LIMIT', 'This workspace has reached its monthly invoice limit. Choose a higher allowance or issue the invoice next month.');
   throw blocked('PLAN_DAY_LIMIT', 'This workspace has reached its daily invoice limit. Choose a higher allowance or issue the invoice tomorrow.');
 }
 

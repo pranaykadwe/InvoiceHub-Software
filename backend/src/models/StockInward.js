@@ -1,3 +1,4 @@
+import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
 
 const stockInwardItemSchema = new mongoose.Schema(
@@ -42,10 +43,12 @@ const stockInwardSchema = new mongoose.Schema(
     remarks: { type: String, default: '' },
     createdBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
     enteredByName: { type: String, default: '' },
+    reversedAt: { type: Date, default: null },
+    reversedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User', default: null },
   },
   { timestamps: true }
 );
 
 stockInwardSchema.index({ companyId: 1, inwardDate: -1 });
 
-export default mongoose.model('StockInward', stockInwardSchema);
+export default defineModel('StockInward', stockInwardSchema);

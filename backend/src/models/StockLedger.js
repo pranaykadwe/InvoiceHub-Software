@@ -1,3 +1,4 @@
+import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
 
 const stockLedgerSchema = new mongoose.Schema(
@@ -23,4 +24,4 @@ const stockLedgerSchema = new mongoose.Schema(
 
 stockLedgerSchema.index({ companyId: 1, date: -1 });
 
-export default mongoose.model('StockLedger', stockLedgerSchema);
+export default defineModel('StockLedger', stockLedgerSchema);

@@ -8,7 +8,6 @@ import {
   Building2,
   FileCog,
   Users,
-  UserPlus,
   CheckCircle2,
   AlertTriangle,
 } from 'lucide-react';
@@ -70,7 +69,8 @@ const ROLE_BADGE_CLASSES = {
 
 export default function CompanySettingsPage() {
   const { id } = useParams();
-  const { refreshCompanies } = useAuth();
+  const { refreshCompanies, user } = useAuth();
+  const canEditSettings = ['admin', 'manager'].includes(user?.role);
 
   const [activeTab, setActiveTab] = useState('profile'); // 'profile' | 'print' | 'users'
   const [form, setForm] = useState(EMPTY_FORM);
@@ -86,14 +86,6 @@ export default function CompanySettingsPage() {
   const [saving, setSaving] = useState(false);
   const [errorBanner, setErrorBanner] = useState('');
   const [successBanner, setSuccessBanner] = useState('');
-
-  // Invite/Assign user form
-  const [inviteName, setInviteName] = useState('');
-  const [inviteEmail, setInviteEmail] = useState('');
-  const [inviteRole, setInviteRole] = useState('staff');
-  const [inviting, setInviting] = useState(false);
-  const [inviteMsg, setInviteMsg] = useState('');
-  const [inviteErr, setInviteErr] = useState('');
 
   const requestWithRetry = useCallback(async (fn, retries = 8, delayMs = 1000) => {
     for (let attempt = 0; attempt < retries; attempt += 1) {
@@ -228,32 +220,6 @@ export default function CompanySettingsPage() {
     }
   };
 
-  const handleAssignUser = async (e) => {
-    e.preventDefault();
-    setInviting(true);
-    setInviteMsg('');
-    setInviteErr('');
-    try {
-      const res = await api.post(`/companies/${id}/users`, {
-        name: inviteName.trim(),
-        email: inviteEmail.trim(),
-        role: inviteRole,
-      });
-      setInviteMsg(
-        res.data?.assigned
-          ? `${res.data.user.name} assigned to company.`
-          : `Created & assigned ${res.data.user.name}.`
-      );
-      setInviteName('');
-      setInviteEmail('');
-      await loadCompany();
-    } catch (err) {
-      setInviteErr(err?.response?.data?.message || 'Failed to assign user.');
-    } finally {
-      setInviting(false);
-    }
-  };
-
   const summaryName = form.tradeName.trim() || form.legalName.trim() || displayName;
 
   return (
@@ -288,7 +254,7 @@ export default function CompanySettingsPage() {
           </Link>
           <button
             type="button"
-            disabled={saving || loading}
+            disabled={saving || loading || !canEditSettings}
             onClick={handleSave}
             className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#8B1D24] px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#74161c] disabled:opacity-60"
           >
@@ -718,56 +684,9 @@ export default function CompanySettingsPage() {
             </form>
           ) : (
             <div className="space-y-5 p-4 sm:p-6">
-              {/* Assign / Invite Form */}
-              <form
-                onSubmit={handleAssignUser}
-                className="rounded-xl border border-slate-200 bg-slate-50/70 p-4"
-              >
-                <h3 className="mb-3 flex items-center gap-2 text-xs font-semibold uppercase tracking-wide text-slate-600">
-                  <UserPlus className="h-3.5 w-3.5 text-[#8B1D24]" />
-                  Assign or Invite User
-                </h3>
-                <div className="grid gap-2.5 sm:grid-cols-[1fr_1.2fr_140px_auto]">
-                  <input
-                    type="text"
-                    value={inviteName}
-                    onChange={(e) => setInviteName(e.target.value)}
-                    placeholder="Full name"
-                    className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#8B1D24] focus:outline-none"
-                  />
-                  <input
-                    required
-                    type="email"
-                    value={inviteEmail}
-                    onChange={(e) => setInviteEmail(e.target.value)}
-                    placeholder="user@company.com"
-                    className="h-10 rounded-lg border border-slate-200 bg-white px-3 text-sm focus:border-[#8B1D24] focus:outline-none"
-                  />
-                  <div className="relative">
-                    <select
-                      value={inviteRole}
-                      onChange={(e) => setInviteRole(e.target.value)}
-                      className="h-10 w-full appearance-none rounded-lg border border-slate-200 bg-white pl-3 pr-8 text-sm focus:border-[#8B1D24] focus:outline-none"
-                    >
-                      <option value="admin">Admin</option>
-                      <option value="staff">Staff</option>
-                      <option value="salesman">Salesman</option>
-                    </select>
-                    <ChevronDown className="pointer-events-none absolute right-2.5 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
-                  </div>
-                  <button
-                    type="submit"
-                    disabled={inviting}
-                    className="h-10 rounded-lg bg-[#8B1D24] px-4 text-sm font-medium text-white hover:bg-[#74161c] disabled:opacity-60"
-                  >
-                    {inviting ? 'Saving…' : 'Assign'}
-                  </button>
-                </div>
-                {inviteMsg && (
-                  <p className="mt-2 text-xs font-medium text-emerald-700">{inviteMsg}</p>
-                )}
-                {inviteErr && <p className="mt-2 text-xs text-red-600">{inviteErr}</p>}
-              </form>
+              <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-sm text-amber-900" role="status">
+                Adding or assigning users is temporarily unavailable until secure invitations are available. Existing users retain their current access.
+              </div>
 
               {/* Users List */}
               <div className="overflow-hidden rounded-xl border border-slate-200">

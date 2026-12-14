@@ -1,3 +1,4 @@
+import { connectDB, closeDB } from '../config/db.js';
 import 'dotenv/config';
 import mongoose from 'mongoose';
 import Company from '../models/Company.js';
@@ -16,8 +17,8 @@ async function register() {
   const startsAt = midnight(start);
   const endsAt = midnight(end);
   if (startsAt >= endsAt || endsAt <= new Date()) throw new Error('Check the service dates');
-  const { MONGO_URI, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET } = process.env;
-  if (!MONGO_URI || !RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) throw new Error('Configure the merchant API keys and MONGO_URI first');
+  const { DATABASE_URL, RAZORPAY_KEY_ID, RAZORPAY_KEY_SECRET } = process.env;
+  if (!DATABASE_URL || !RAZORPAY_KEY_ID || !RAZORPAY_KEY_SECRET) throw new Error('Configure the merchant API keys and DATABASE_URL first');
   const basic = Buffer.from(RAZORPAY_KEY_ID + ':' + RAZORPAY_KEY_SECRET).toString('base64');
   const response = await fetch('https://api.razorpay.com/v1/payment_links/' + id, { headers: { Authorization: 'Basic ' + basic } });
   if (!response.ok) throw new Error('Merchant payment link lookup failed with HTTP ' + response.status);
@@ -27,7 +28,7 @@ async function register() {
   const url = new URL(link.short_url);
   if (url.protocol !== 'https:' || link.id !== id || link.status !== 'created' || link.currency !== 'INR' ||
       link.accept_partial || !Number.isSafeInteger(link.amount) || link.amount <= 0) throw new Error('An unpaid, single-payment INR link is required');
-  await mongoose.connect(MONGO_URI);
+  await connectDB();
   if (!await Company.exists({ _id: companyId })) throw new Error('Company does not exist');
   const quote = { _id: id, companyId, plan, startsAt, endsAt, amountPaise: link.amount, checkoutUrl: url.href,
     linkExpiresAt: link.expire_by ? new Date(link.expire_by * 1000) : null };
@@ -37,4 +38,4 @@ async function register() {
   console.log('Quote registered. It is available in the company administrator’s profile.');
 }
 try { await register(); } catch (error) { console.error(error.message); process.exitCode = 1; }
-finally { await mongoose.disconnect(); }
+finally { await closeDB(); }

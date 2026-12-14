@@ -3,12 +3,13 @@ import mongoose from 'mongoose';
 import Product from '../models/Product.js';
 import Principal from '../models/Principal.js';
 import StockLedger from '../models/StockLedger.js';
-import { authenticate, requireCompanyScope } from '../middleware/auth.js';
+import { authenticate, requireCompanyScope, protectWrites, inventoryRoles } from '../middleware/auth.js';
 import { round2 } from '../utils/gstCalculator.js';
 
 const router = express.Router();
 
 router.use(authenticate, requireCompanyScope);
+router.use(protectWrites(inventoryRoles));
 
 const formatLedgerLabel = (entry) => {
   if (!entry) return '';

@@ -1,3 +1,4 @@
+import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
 
 const otpVerificationSchema = new mongoose.Schema(
@@ -17,4 +18,4 @@ otpVerificationSchema.index({ expiresAt: 1 }, { expireAfterSeconds: 0 });
 otpVerificationSchema.index({ phone: 1, purpose: 1, createdAt: -1 });
 otpVerificationSchema.index({ email: 1, purpose: 1, createdAt: -1 });
 
-export default mongoose.model('OtpVerification', otpVerificationSchema);
+export default defineModel('OtpVerification', otpVerificationSchema);

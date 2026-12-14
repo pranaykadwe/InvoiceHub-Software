@@ -3,12 +3,13 @@ import Invoice from '../models/Invoice.js';
 import Payment from '../models/Payment.js';
 import Shop from '../models/Shop.js';
 import Salesman from '../models/Salesman.js';
-import { authenticate, requireCompanyScope } from '../middleware/auth.js';
+import { authenticate, requireCompanyScope, protectWrites, paymentRoles } from '../middleware/auth.js';
 import { round2 } from '../utils/gstCalculator.js';
 
 const router = express.Router();
 
 router.use(authenticate, requireCompanyScope);
+router.use(protectWrites(paymentRoles));
 
 const MODE_MAP = {
   Cash: 'Cash',
@@ -158,7 +159,7 @@ router.post('/:shopId/receive-payment', async (req, res, next) => {
     const payTotal = round2(Number(amount));
     const resolvedMode = MODE_MAP[mode];
 
-    if (!payTotal || payTotal <= 0) {
+    if (!Number.isFinite(payTotal) || payTotal <= 0) {
       return res.status(400).json({ message: 'Please enter a valid positive payment amount' });
     }
     if (!resolvedMode) {
@@ -183,7 +184,7 @@ router.post('/:shopId/receive-payment', async (req, res, next) => {
     }
 
     const totalOpenDue = round2(openInvoices.reduce((s, i) => s + Number(i.balanceDue || 0), 0));
-    if (payTotal > round2(totalOpenDue + 0.01)) {
+    if (payTotal > round2(totalOpenDue)) {
       return res.status(400).json({
         message: `Received amount (₹${payTotal}) exceeds total unpaid credit (₹${totalOpenDue})`,
       });

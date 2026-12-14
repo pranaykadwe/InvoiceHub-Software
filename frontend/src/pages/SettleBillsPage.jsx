@@ -57,7 +57,8 @@ const SUB_TABS = [
 ];
 
 export default function SettleBillsPage() {
-  const { activeCompany } = useAuth();
+  const { activeCompany, user } = useAuth();
+  const canRecordPayments = ['admin', 'manager', 'staff', 'accountant'].includes(user?.role);
   const location = useLocation();
 
   const [billDate, setBillDate] = useState(() => toLocalYMD());
@@ -629,7 +630,7 @@ export default function SettleBillsPage() {
             <button
               type="button"
               onClick={handleSettleSubmit}
-              disabled={modifiedSettlements.length === 0 || submitting}
+              disabled={!canRecordPayments || modifiedSettlements.length === 0 || submitting}
               className="inline-flex h-10 cursor-pointer items-center gap-2 rounded-lg bg-[#8B1D24] px-4 text-sm font-medium text-white shadow-sm transition-colors hover:bg-[#73161C] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <CheckCircle2 className="h-4 w-4" />

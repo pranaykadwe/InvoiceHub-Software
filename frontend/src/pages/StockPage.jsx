@@ -65,7 +65,8 @@ const REASON_PRESETS = [
 ];
 
 export default function StockPage() {
-  const { activeCompany } = useAuth();
+  const { activeCompany, user } = useAuth();
+  const canManageInventory = ['admin', 'manager', 'staff'].includes(user?.role);
 
   const [products, setProducts] = useState([]);
   const [principals, setPrincipals] = useState([]);
@@ -349,6 +350,7 @@ export default function StockPage() {
             Stock on hand, in cases–pieces. Bills take stock out, stock inward adds it; every change is in the product&apos;s ledger.
           </p>
         </div>
+{canManageInventory && (
         <Link
           to="/stock-inward/new"
           className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-lg border border-slate-200 bg-white px-4 text-sm font-medium text-slate-700 shadow-sm transition-colors hover:bg-slate-50"
@@ -356,6 +358,7 @@ export default function StockPage() {
           <Truck className="h-4 w-4 text-slate-600" />
           Stock Inward
         </Link>
+)}
       </div>
 
       {/* Banners */}
@@ -579,6 +582,7 @@ export default function StockPage() {
                         )}
                       </td>
                       <td className="w-28 whitespace-nowrap px-4 py-3.5 text-right sm:px-5">
+{canManageInventory && (
                         <button
                           type="button"
                           onClick={(e) => openAdjustModal(prod, e)}
@@ -587,6 +591,7 @@ export default function StockPage() {
                           <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
                           {prod.isTracked ? 'Adjust' : 'Set stock'}
                         </button>
+)}
                       </td>
                     </tr>
                   );
@@ -814,6 +819,7 @@ export default function StockPage() {
                   </p>
                 </div>
               </div>
+{canManageInventory && (
               <button
                 type="button"
                 onClick={(e) => openAdjustModal(ledgerProduct, e)}
@@ -822,6 +828,7 @@ export default function StockPage() {
                 <SlidersHorizontal className="h-3.5 w-3.5 text-slate-500" />
                 {ledgerProduct.isTracked ? 'Adjust' : 'Set stock'}
               </button>
+)}
             </div>
 
             {/* Ledger Entries */}

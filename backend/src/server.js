@@ -1,8 +1,9 @@
 import 'dotenv/config';
+import { hosted, readOnlyPreview } from './config/hosting.js';
 import express from 'express';
 import cors from 'cors';
-import mongoose from 'mongoose';
-import { connectDB, isMemoryDb } from './config/db.js';
+import { writeRoute } from './storage/writeRoute.js';
+import { connectDB } from './config/db.js';
 import { billingRoutes, paymentWebhook } from './routes/billing.js';
 import authRoutes from './routes/auth.js';
 import companyRoutes from './routes/companies.js';
@@ -20,26 +21,28 @@ import stockInwardRoutes from './routes/stockInward.js';
 import reportRoutes from './routes/reports.js';
 import creditRoutes from './routes/credit.js';
 import notificationRoutes from './routes/notifications.js';
-import { seedDatabase } from './seedData.js';
-import User from './models/User.js';
-import Principal from './models/Principal.js';
 
 const app = express();
 const PORT = process.env.PORT || 5000;
 
+app.disable('x-powered-by');
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'private, no-store');
+  next();
+});
 const allowedOrigins = process.env.FRONTEND_URL
   ? process.env.FRONTEND_URL.split(',')
       .map((o) => o.trim().replace(/\/+$/, ''))
       .filter(Boolean)
-  : '*';
+  : hosted() ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173'];
 
 app.use(
   cors({
     origin: (origin, callback) => {
-      if (!origin || allowedOrigins === '*' || allowedOrigins.includes(origin)) {
+      if (!origin || allowedOrigins.includes(origin)) {
         return callback(null, true);
       }
-      return callback(new Error(`CORS blocked for origin: ${origin}`));
+      return callback(Object.assign(new Error('Origin not allowed'), { statusCode: 403 }));
     },
     credentials: true,
     methods: ['GET', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS'],
@@ -49,30 +52,20 @@ app.use(
 app.use('/api/billing/webhook', express.raw({ type: 'application/json', limit: '256kb' }));
 app.use(express.json({ limit: '5mb' }));
 
-let initPromise = null;
-const ensureInitialized = async () => {
-  if (mongoose.connection.readyState === 1 && initPromise) {
-    return initPromise;
-  }
-  if (!initPromise) {
-    initPromise = (async () => {
-      const { usingMemoryDb } = await connectDB();
-      const userCount = await User.countDocuments();
-      if (usingMemoryDb || (userCount === 0 && process.env.AUTO_SEED_FALLBACK !== 'false')) {
-        console.log('No existing data detected. Seeding Demo Company & initial GST dataset...');
-        await seedDatabase({ clearExisting: false });
-      }
-      await Principal.updateMany(
-        { $or: [{ nextInvoiceNo: null }, { nextInvoiceNo: { $exists: false } }] },
-        { $set: { nextInvoiceNo: 1 } }
-      );
-    })().catch((err) => {
-      initPromise = null;
-      throw err;
-    });
-  }
-  return initPromise;
-};
+// During migration checks the preview may read records and log in, but must
+// not accept new data until traffic is intentionally switched to the new API.
+if (readOnlyPreview()) {
+  app.use('/api', (req, res, next) => {
+    if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) ||
+        (req.method === 'POST' && req.path === '/auth/login')) return next();
+    res.status(503).json({ message: 'This migration preview is read-only.' });
+  });
+}
+
+let ready;
+function ensureInitialized() {
+  return ready ??= connectDB().catch(error => { ready = undefined; throw error; });
+}
 
 app.get('/', (req, res) => {
   res.json({ ok: true, service: 'InvoiceHub API', status: 'running' });
@@ -80,19 +73,19 @@ app.get('/', (req, res) => {
 
 app.get('/api/health', async (req, res, next) => {
   try {
-    await ensureInitialized();
+    if (ready) await connectDB();
+    else await ensureInitialized();
     res.json({
       ok: true,
       service: 'InvoiceHub API',
-      memoryDb: isMemoryDb(),
-      dbReadyState: mongoose.connection.readyState,
+      database: 'postgresql',
     });
   } catch (err) {
     next(err);
   }
 });
 
-// Ensure MongoDB connection is ready on every serverless /api invocation
+// Ensure the PostgreSQL schema is ready on every serverless /api invocation
 app.use('/api', async (req, res, next) => {
   try {
     await ensureInitialized();
@@ -101,6 +94,20 @@ app.use('/api', async (req, res, next) => {
     next(err);
   }
 });
+
+// The API handlers use status/json; wrap the final business action only,
+// after authentication and company selection have completed.
+for (const router of [invoiceRoutes, salesOrderRoutes, paymentRoutes, creditRoutes, shopRoutes,
+  masterRoutes, productRoutes, principalRoutes, salesmenRouter, beatsRouter, vehiclesRouter,
+  stockRoutes, stockInwardRoutes, reportRoutes, companyRoutes, authRoutes]) {
+  for (const layer of router.stack) {
+    const route = layer.route;
+    if (!route || !['post','put','patch','delete'].some(method => route.methods[method])) continue;
+    if (router === authRoutes && !['/register','/reset-password'].includes(route.path)) continue;
+    const action = route.stack.at(-1);
+    action.handle = writeRoute(action.handle);
+  }
+}
 
 app.post('/api/billing/webhook', paymentWebhook);
 app.use('/api/billing', billingRoutes);
@@ -125,10 +132,14 @@ app.use('/api/stock-inward', stockInwardRoutes);
 app.use('/api/reports', reportRoutes);
 app.use('/api/daily-reports', reportRoutes);
 app.use('/api/notifications', notificationRoutes);
+app.use('/api', (req, res) => res.status(404).json({ message: 'Unknown API route' }));
 
 app.use((err, req, res, next) => {
   if (err.billingCode) return res.status(err.statusCode).json({ code: err.billingCode, message: err.message });
-  console.error(err);
+  if (err.code && /^[0-9A-Z]{5}$/.test(err.code)) {
+    console.error('PostgreSQL operation failed', err.code);
+    return res.status(500).json({ message: 'Database operation failed' });
+  }
   if (err.name === 'ValidationError') {
     const messages = Object.values(err.errors || {}).map((e) => e.message);
     return res.status(400).json({ message: messages.join(', ') || 'Validation failed' });
@@ -137,18 +148,22 @@ app.use((err, req, res, next) => {
     const field = Object.keys(err.keyPattern || {})[0] || 'record';
     return res.status(409).json({ message: `Duplicate ${field} already exists` });
   }
-  res.status(err.statusCode || 500).json({
-    message: err.message || 'Internal server error',
+  const status = err.statusCode || 500;
+  // Preserve intentional non-500 application responses, including provider
+  // unavailability, but do not expose unexpected internal error messages.
+  if (status === 500) console.error('Unexpected request failure:', err.name);
+  res.status(status).json({
+    message: status === 500 ? 'Internal server error' : (err.message || 'Request failed'),
   });
 });
 
 // Run standalone HTTP server locally; on Vercel Serverless Functions, export app only
 if (!process.env.VERCEL) {
-  app.listen(PORT, () => {
+  app.listen(PORT, process.env.HOST || (process.env.NODE_ENV === 'production' ? '0.0.0.0' : '127.0.0.1'), () => {
     console.log(`InvoiceHub API server listening on http://localhost:${PORT}`);
   });
   ensureInitialized().catch((err) => {
-    console.error('Failed to initialize MongoDB:', err);
+    console.error('Failed to initialize PostgreSQL', err.code || err.name);
   });
 }
 

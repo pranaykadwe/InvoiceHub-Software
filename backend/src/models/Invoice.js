@@ -1,3 +1,4 @@
+import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
 
 const invoiceItemSchema = new mongoose.Schema(
@@ -99,4 +100,4 @@ const invoiceSchema = new mongoose.Schema(
 invoiceSchema.index({ companyId: 1, invoiceNumber: 1 }, { unique: true });
 invoiceSchema.index({ companyId: 1, invoiceDate: -1 });
 
-export default mongoose.model('Invoice', invoiceSchema);
+export default defineModel('Invoice', invoiceSchema);

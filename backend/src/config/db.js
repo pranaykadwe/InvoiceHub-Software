@@ -1,69 +1,23 @@
-import mongoose from 'mongoose';
+import { database, closePostgres } from './postgres.js';
+import { hosted, hostedErrors, readOnlyPreview } from './hosting.js';
 
-let memoryServer = null;
-let usingMemoryDb = false;
-let connectionPromise = null;
-
-export const connectDB = async () => {
-  // Reuse active connection in serverless warm invocations
-  if (mongoose.connection.readyState === 1) {
-    return { usingMemoryDb };
+export async function connectDB() {
+  if (hosted() && hostedErrors().length) throw new Error('Run config:check before starting the hosted API.');
+  const db = database();
+  if (hosted() || !readOnlyPreview()) {
+    await db.query('SELECT "reversedAt", "reversedBy" FROM invoicehub.stockinwards LIMIT 0');
+  } else {
+    await db.query('SELECT 1 FROM invoicehub.stockinwards LIMIT 0');
   }
-
-  // Share an in-flight connection attempt across concurrent cold-start requests
-  if (connectionPromise) {
-    return connectionPromise;
+  await db.query('SELECT 1 FROM invoicehub.companies LIMIT 0');
+  if (hosted()) {
+    const { rows: [role] } = await db.query(`
+      SELECT current_user = 'invoicehub_api' AND NOT rolsuper AND NOT rolbypassrls
+        AND NOT has_schema_privilege('invoicehub', 'CREATE')
+        AND NOT has_table_privilege('invoicehub.schema_migrations', 'INSERT, UPDATE, DELETE, TRUNCATE')
+        AND has_function_privilege('invoicehub.reserve_invoice(text,timestamptz,integer,integer)', 'EXECUTE')
+        AS safe FROM pg_roles WHERE rolname = current_user`);
+    if (!role?.safe) throw new Error('Unexpected InvoiceHub runtime permissions.');
   }
-
-  const isServerlessProd = Boolean(process.env.VERCEL) || process.env.NODE_ENV === 'production';
-  const uri = process.env.MONGO_URI || (isServerlessProd ? '' : 'mongodb://127.0.0.1:27017/invoicehub');
-
-  if (!uri) {
-    throw new Error('MONGO_URI environment variable is required in production');
-  }
-
-  connectionPromise = (async () => {
-    try {
-      await mongoose.connect(uri, {
-        serverSelectionTimeoutMS: 10000,
-        maxPoolSize: 10,
-      });
-      console.log(`MongoDB connected: ${mongoose.connection.host}`);
-      usingMemoryDb = false;
-      return { usingMemoryDb };
-    } catch (err) {
-      if (isServerlessProd) {
-        connectionPromise = null;
-        throw new Error(`MongoDB connection failed: ${err.message}`);
-      }
-      console.warn(
-        `Local MongoDB unavailable (${err.message}). Starting embedded MongoDB Memory Server...`
-      );
-      const { MongoMemoryServer } = await import('mongodb-memory-server');
-      memoryServer = await MongoMemoryServer.create();
-      const memUri = memoryServer.getUri();
-      await mongoose.connect(memUri);
-      usingMemoryDb = true;
-      console.log(`Embedded MongoDB connected: ${memUri}`);
-      return { usingMemoryDb };
-    }
-  })();
-
-  try {
-    return await connectionPromise;
-  } catch (err) {
-    connectionPromise = null;
-    throw err;
-  }
-};
-
-export const isMemoryDb = () => usingMemoryDb;
-
-export const closeDB = async () => {
-  connectionPromise = null;
-  await mongoose.disconnect();
-  if (memoryServer) {
-    await memoryServer.stop();
-    memoryServer = null;
-  }
-};
+}
+export const closeDB = closePostgres;

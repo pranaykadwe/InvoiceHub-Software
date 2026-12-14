@@ -20,7 +20,8 @@ import Modal from '../components/Modal';
 const MODES = ['Cash', 'Cheque', 'Online'];
 
 export default function CreditPage() {
-  const { activeCompany } = useAuth();
+  const { activeCompany, user } = useAuth();
+  const canRecordPayments = ['admin', 'manager', 'staff', 'accountant'].includes(user?.role);
 
   const [kpis, setKpis] = useState({
     totalOutstanding: 0,
@@ -369,6 +370,7 @@ export default function CreditPage() {
 
                     <td className="px-4 py-3.5 text-right sm:px-5">
                       <div className="inline-flex items-center gap-2">
+{canRecordPayments && (
                         <button
                           type="button"
                           onClick={() => openReceiveModal(shop)}
@@ -376,6 +378,7 @@ export default function CreditPage() {
                         >
                           Receive Payment
                         </button>
+)}
                         <button
                           type="button"
                           onClick={() => setLedgerShop(shop)}
@@ -605,6 +608,7 @@ export default function CreditPage() {
               >
                 Open Full Shop Ledger →
               </Link>
+{canRecordPayments && (
               <button
                 type="button"
                 onClick={() => {
@@ -616,6 +620,7 @@ export default function CreditPage() {
               >
                 Receive Payment
               </button>
+)}
             </div>
           </div>
         )}

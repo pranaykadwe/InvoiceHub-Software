@@ -2,7 +2,7 @@ import { after, before, test } from 'node:test';
 import assert from 'node:assert/strict';
 import { createHmac } from 'node:crypto';
 import mongoose from 'mongoose';
-import { MongoMemoryServer } from 'mongodb-memory-server';
+import { localPostgres } from './localPostgres.js';
 import PlanPayment, { plans } from '../src/models/PlanPayment.js';
 import { billingOverview, InvoiceUsage, releaseInvoice, requireActivePlan, reserveInvoice, usageKey } from '../src/services/billing.js';
 import { applyPaymentEvent, verifyWebhook } from '../src/routes/billing.js';
@@ -11,21 +11,20 @@ import Company from '../src/models/Company.js';
 import Shop from '../src/models/Shop.js';
 import Product from '../src/models/Product.js';
 
-let mongo;
+let stop;
 const now = new Date('2026-12-11T06:00:00Z');
 const start = new Date('2026-12-01T00:00:00+05:30');
 const end = new Date('2027-01-01T00:00:00+05:30');
 const objectId = () => new mongoose.Types.ObjectId();
-const quote = (companyId, overrides = {}) => PlanPayment.create({
-  _id: 'plink_' + objectId(), companyId, plan: 'Starter', amountPaise: 79900,
-  startsAt: start, endsAt: end, checkoutUrl: 'https://example.invalid/checkout', ...overrides,
-});
-
-before(async () => {
-  mongo = await MongoMemoryServer.create();
-  await mongoose.connect(mongo.getUri());
-});
-after(async () => { await mongoose.disconnect(); await mongo?.stop(); });
+const quote = async (companyId, overrides = {}) => {
+  if (!await Company.exists({ _id:companyId })) await Company.create({ _id:companyId, name:'Fixture', stateName:'Maharashtra', stateCode:'27' });
+  return PlanPayment.create({
+    _id:'plink_' + objectId(),companyId,plan:'Starter',amountPaise:79900,
+    startsAt:start,endsAt:end,checkoutUrl:'https://example.invalid/checkout',...overrides,
+  });
+};
+before(async () => { stop = await localPostgres(); });
+after(async () => { await stop?.(); });
 
 test('pending, scheduled and expired payments cannot grant access to this or another company', async () => {
   const company = objectId();
@@ -93,9 +92,9 @@ test('the calendar resets on India midnight and a failed stock check releases it
   assert.deepEqual(usageKey(company, new Date('2026-12-31T18:29:59Z')), { id: company + '/2026-12', day: '31' });
   assert.deepEqual(usageKey(company, new Date('2026-12-31T18:30:00Z')), { id: company + '/2027-01', day: '01' });
   const shop = objectId(), product = objectId();
-  await Company.collection.insertOne({ _id: company, name: 'Fixture', stateCode: '27' });
-  await Shop.collection.insertOne({ _id: shop, companyId: company, name: 'Shop', stateCode: '27' });
-  await Product.collection.insertOne({ _id: product, companyId: company, name: 'Tea', rate: 1, stockQty: 0 });
+  await Company.create({ _id: company, name: 'Fixture', stateName: 'Maharashtra', stateCode: '27' });
+  await Shop.create({ _id: shop, companyId: company, name: 'Shop', stateName: 'Maharashtra', stateCode: '27' });
+  await Product.create({ _id: product, companyId: company, name: 'Tea', hsnCode:'0902', sku:'TEST', rate: 1, stockQty: 0 });
   await quote(company, { status: 'paid', startsAt: new Date(Date.now() - 86400000), endsAt: new Date(Date.now() + 86400000) });
   await assert.rejects(createInvoiceAtomic({ companyId: company, shopId: shop, items: [{ productId: product, looseUnits: 1 }] }), /Insufficient stock/);
   assert.deepEqual((await billingOverview(company, false)).usage, { today: 0, month: 0 });
@@ -115,10 +114,10 @@ test('a signed provider callback unlocks real invoice issuance through the HTTP 
   t.after(() => new Promise(resolve => server.close(resolve)));
   const base = 'http://127.0.0.1:' + server.address().port + '/api';
   const company = objectId(), user = objectId(), shop = objectId(), product = objectId();
-  await Company.collection.insertOne({ _id: company, name: 'Billing test', stateCode: '27', nextInvoiceSeq: 11 });
-  await User.collection.insertOne({ _id: user, companyId: company, role: 'admin', name: 'Test admin', isActive: true });
-  await Shop.collection.insertOne({ _id: shop, companyId: company, name: 'Shop', stateCode: '27' });
-  await Product.collection.insertOne({ _id: product, companyId: company, name: 'Tea', hsnCode: '0902', rate: 100, gstRate: 5, stockQty: 8 });
+  await Company.create({ _id: company, name: 'Billing test', stateName: 'Maharashtra', stateCode: '27', nextInvoiceSeq: 11 });
+  await User.collection.insertOne({ _id: user, companyId: company, role: 'admin', name: 'Test admin', password:'unused-test-value', isActive: true });
+  await Shop.create({ _id: shop, companyId: company, name: 'Shop', stateName: 'Maharashtra', stateCode: '27' });
+  await Product.create({ _id: product, companyId: company, name: 'Tea', sku:'TEST', hsnCode: '0902', rate: 100, gstRate: 5, stockQty: 8 });
   const headers = { 'content-type': 'application/json', authorization: 'Bearer ' + jwt.sign({ userId: user }, process.env.JWT_SECRET) };
   const issue = () => fetch(base + '/invoices', { method: 'POST', headers, body: JSON.stringify({
     shopId: shop, items: [{ productId: product, looseUnits: 1 }], invoiceDate: '2020-03-01',

@@ -2,12 +2,13 @@ import express from 'express';
 import Payment from '../models/Payment.js';
 import Invoice from '../models/Invoice.js';
 import Shop from '../models/Shop.js';
-import { authenticate, requireCompanyScope } from '../middleware/auth.js';
+import { authenticate, requireCompanyScope, protectWrites, paymentRoles } from '../middleware/auth.js';
 import { round2 } from '../utils/gstCalculator.js';
 
 const router = express.Router();
 
 router.use(authenticate, requireCompanyScope);
+router.use(protectWrites(paymentRoles));
 
 // GET /api/payments
 router.get('/', async (req, res, next) => {
@@ -146,7 +147,7 @@ router.post('/', async (req, res, next) => {
     const { invoiceId, amount, mode, paymentDate, referenceNumber, notes } = req.body;
     const payAmount = round2(Number(amount));
 
-    if (!invoiceId || !payAmount || payAmount <= 0 || !VALID_MODES.has(mode)) {
+    if (!invoiceId || !Number.isFinite(payAmount) || payAmount <= 0 || !VALID_MODES.has(mode)) {
       return res.status(400).json({ message: 'Invoice ID, positive amount, and valid payment mode are required' });
     }
 
@@ -155,7 +156,11 @@ router.post('/', async (req, res, next) => {
       return res.status(404).json({ message: 'Invoice not found' });
     }
 
-    if (payAmount > round2(invoice.balanceDue + 0.01)) {
+    if (invoice.status === 'CANCELLED') {
+      return res.status(409).json({ message: 'Cannot record payment on a cancelled invoice' });
+    }
+
+    if (payAmount > round2(invoice.balanceDue)) {
       return res.status(400).json({
         message: `Payment amount (₹${payAmount}) cannot exceed balance due (₹${invoice.balanceDue})`,
       });
@@ -196,20 +201,26 @@ router.post('/bulk-settle', async (req, res, next) => {
 
     // Validate all rows before mutating database
     const invoiceIds = settlements.map((s) => s.invoiceId);
+    if (new Set(invoiceIds.map(String)).size !== invoiceIds.length) {
+      return res.status(400).json({ message: 'An invoice may appear only once in a settlement.' });
+    }
     const invoices = await Invoice.find({ _id: { $in: invoiceIds }, companyId: req.companyId });
     const invoiceMap = new Map(invoices.map((inv) => [inv._id.toString(), inv]));
 
     const prepared = [];
     for (const row of settlements) {
       const payAmount = round2(Number(row.amount));
-      if (!row.invoiceId || !payAmount || payAmount <= 0 || !VALID_MODES.has(row.mode)) {
+      if (!row.invoiceId || !Number.isFinite(payAmount) || payAmount <= 0 || !VALID_MODES.has(row.mode)) {
         return res.status(400).json({ message: 'Each settlement requires a positive amount and valid payment mode' });
       }
       const inv = invoiceMap.get(String(row.invoiceId));
       if (!inv) {
         return res.status(404).json({ message: `Invoice not found: ${row.invoiceId}` });
       }
-      if (payAmount > round2(inv.balanceDue + 0.01)) {
+      if (inv.status === 'CANCELLED') {
+        return res.status(409).json({ message: 'Cannot record payment on a cancelled invoice' });
+      }
+      if (payAmount > round2(inv.balanceDue)) {
         return res.status(400).json({
           message: `Amount (₹${payAmount}) exceeds balance due (₹${inv.balanceDue}) for ${inv.invoiceNumber}`,
         });

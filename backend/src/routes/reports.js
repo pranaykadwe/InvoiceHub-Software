@@ -5,12 +5,13 @@ import Shop from '../models/Shop.js';
 import Product from '../models/Product.js';
 import Beat from '../models/Beat.js';
 import Principal from '../models/Principal.js';
-import { authenticate, requireCompanyScope } from '../middleware/auth.js';
+import { authenticate, requireCompanyScope, protectWrites, paymentRoles } from '../middleware/auth.js';
 import { round2 } from '../utils/gstCalculator.js';
 
 const router = express.Router();
 
 router.use(authenticate, requireCompanyScope);
+router.use(protectWrites(paymentRoles));
 
 // GET /api/reports/daily
 router.get('/daily', async (req, res, next) => {
@@ -1288,6 +1289,9 @@ router.post('/settle', async (req, res, next) => {
     }
 
     const invoiceIds = settlements.map((s) => s.invoiceId);
+    if (new Set(invoiceIds.map(String)).size !== invoiceIds.length) {
+      return res.status(400).json({ message: 'An invoice may appear only once in a settlement.' });
+    }
     const invoices = await Invoice.find({ _id: { $in: invoiceIds }, companyId }).populate(
       'shopId',
       'name isTrusted creditLimit'
@@ -1300,11 +1304,17 @@ router.post('/settle', async (req, res, next) => {
       if (!inv) {
         return res.status(404).json({ message: `Invoice not found: ${row.invoiceId}` });
       }
+      if (inv.status === 'CANCELLED') {
+        return res.status(409).json({ message: 'Cannot settle a cancelled invoice' });
+      }
+      if ([row.cash, row.cheque, row.online].some(value => value != null && (!Number.isFinite(Number(value)) || Number(value) < 0))) {
+        return res.status(400).json({ message: 'Collection amounts must be non-negative numbers.' });
+      }
       const cash = Math.max(0, round2(Number(row.cash || 0)));
       const cheque = Math.max(0, round2(Number(row.cheque || 0)));
       const online = Math.max(0, round2(Number(row.online || 0)));
       const paidNow = round2(cash + cheque + online);
-      if (paidNow > round2(inv.balanceDue + 0.01)) {
+      if (paidNow > round2(inv.balanceDue)) {
         return res.status(400).json({
           message: `Collection (₹${paidNow}) exceeds remaining due (₹${inv.balanceDue}) on ${inv.invoiceNumber}`,
         });

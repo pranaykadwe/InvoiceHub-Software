@@ -136,70 +136,9 @@ router.get('/:id', async (req, res, next) => {
   }
 });
 
-// POST /api/companies/:id/users — assign existing or create user for company
-router.post('/:id/users', async (req, res, next) => {
-  try {
-    const allowedIds = new Set([
-      req.user.companyId?.toString(),
-      ...(req.user.companies || []).map((c) => c.toString()),
-    ]);
-    if (!allowedIds.has(req.params.id)) {
-      return res.status(403).json({ message: 'Access denied for this company' });
-    }
-    if (!mongoose.Types.ObjectId.isValid(req.params.id)) {
-      return res.status(400).json({ message: 'Invalid company ID' });
-    }
-    const compId = new mongoose.Types.ObjectId(req.params.id);
-    await requireActivePlan(compId);
-    if (req.user.role !== 'admin') return res.status(403).json({ message: 'Only workspace administrators can manage users' });
-    const { name, email, role = 'staff', password } = req.body;
-    if (!email || !String(email).trim()) {
-      return res.status(400).json({ message: 'Email is required' });
-    }
-
-    const normalizedEmail = String(email).trim().toLowerCase();
-    const validRole = ['admin', 'manager', 'accountant', 'staff', 'salesman'].includes(
-      String(role).toLowerCase()
-    )
-      ? String(role).toLowerCase()
-      : 'staff';
-
-    let user = await User.findOne({ email: normalizedEmail });
-    if (user) {
-      await User.updateOne(
-        { _id: user._id },
-        { $addToSet: { companies: compId } }
-      );
-      user = await User.findById(user._id).select('name email role isActive');
-      return res.status(200).json({ user, assigned: true });
-    }
-
-    if (!name || !String(name).trim()) {
-      return res.status(400).json({ message: 'Name is required for a new user' });
-    }
-
-    user = await User.create({
-      name: String(name).trim(),
-      email: normalizedEmail,
-      password: password && password.length >= 6 ? password : 'password123',
-      role: validRole,
-      companyId: compId,
-      companies: [compId],
-    });
-
-    res.status(201).json({
-      user: {
-        _id: user._id,
-        name: user.name,
-        email: user.email,
-        role: user.role,
-        isActive: user.isActive,
-      },
-      assigned: false,
-    });
-  } catch (err) {
-    next(err);
-  }
+// Temporarily disabled: secure invitation acceptance and per-company roles are not implemented.
+router.post('/:id/users', async (_req, res) => {
+  return res.status(503).json({ message: 'Adding or assigning users is temporarily unavailable until secure invitations are available.' });
 });
 
 // POST /api/companies
@@ -258,6 +197,9 @@ router.post('/', async (req, res, next) => {
 // PUT /api/companies/:id
 router.put('/:id', async (req, res, next) => {
   try {
+    if (!['admin', 'manager'].includes(req.user?.role)) {
+      return res.status(403).json({ message: 'Only administrators and managers can change company settings.' });
+    }
     const allowedIds = new Set([
       req.user.companyId?.toString(),
       ...(req.user.companies || []).map((c) => c.toString()),
@@ -267,7 +209,17 @@ router.put('/:id', async (req, res, next) => {
     }
 
     await requireActivePlan(req.params.id);
-    const { _id: _ignoreId, ...safeUpdate } = req.body;
+    const allowedFields = new Set([
+      'name', 'legalName', 'tradeName', 'gstin', 'pan', 'fssai', 'stateCode', 'stateName',
+      'address', 'addressLine2', 'city', 'pincode', 'country', 'phone', 'email', 'website',
+      'invoicePrefix', 'bankName', 'accountNumber', 'ifscCode', 'upiId', 'invoiceHeaderNote',
+      'invoiceFooterNote', 'signatoryLabel', 'paperSize', 'copyLabel', 'isActive',
+    ]);
+    if (!req.body || Array.isArray(req.body) || typeof req.body !== 'object' ||
+        Object.keys(req.body).some(key => !allowedFields.has(key))) {
+      return res.status(400).json({ message: 'Company settings contain unsupported or protected fields.' });
+    }
+    const safeUpdate = req.body;
     const updated = await Company.findByIdAndUpdate(
       req.params.id,
       { $set: safeUpdate },

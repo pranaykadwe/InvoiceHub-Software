@@ -1,0 +1,14 @@
+**/.env*
+**/*.log
+**/node_modules/
+**/dist/
+**/test/
+**/*.zip
+**/*.dump
+**/*.pem
+**/*.key
+**/*.crt
+.github/
+backend/src/seed.js
+backend/src/seedData.js
+backend/src/scripts/

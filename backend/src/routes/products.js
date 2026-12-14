@@ -1,34 +1,56 @@
+import { parsePagination, paginationMeta } from '../utils/pagination.js';
 import express from 'express';
 import Product from '../models/Product.js';
 import Principal from '../models/Principal.js';
-import { authenticate, requireCompanyScope } from '../middleware/auth.js';
+import { recordOpeningStock } from '../services/openingStock.js';
+import { authenticate, requireCompanyScope, protectWrites, inventoryRoles } from '../middleware/auth.js';
 
 const router = express.Router();
 
 router.use(authenticate, requireCompanyScope);
+router.use(protectWrites(inventoryRoles));
 
 const cleanOptionalId = (val) => (val && String(val).trim() !== '' ? val : null);
 
 // GET /api/products
 router.get('/', async (req, res, next) => {
   try {
-    const { search, principalId, status } = req.query;
+    const { search, principalId, status, sortBy = 'name', sortDir = 'asc' } = req.query;
+    const pagination = parsePagination(req.query);
     const query = { companyId: req.companyId };
     if (principalId) query.principalId = principalId;
     if (status === 'ACTIVE') query.isActive = true;
     else if (status === 'INACTIVE') query.isActive = false;
 
+    if (search !== undefined && (typeof search !== 'string' || search.length > 200)) {
+      return res.status(400).json({ message: 'Search must be text of at most 200 characters.' });
+    }
     if (search && search.trim()) {
-      const regex = new RegExp(search.trim(), 'i');
+      const literal = search.trim().replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      const regex = new RegExp(literal, 'i');
       query.$or = [{ name: regex }, { sku: regex }, { hsnCode: regex }];
     }
 
-    const [products, principals] = await Promise.all([
-      Product.find(query).populate('principalId', 'name code').sort({ name: 1 }),
+    const allowedSort = { name: 'name', sku: 'sku', mrp: 'mrp', rate: 'rate', status: 'isActive' };
+    if (!Object.hasOwn(allowedSort, sortBy) || !['asc', 'desc'].includes(sortDir)) {
+      return res.status(400).json({ message: 'Invalid product sort.' });
+    }
+    // Active comes first in ascending status order, matching the existing screen.
+    const direction = (sortDir === 'asc' ? 1 : -1) * (sortBy === 'status' ? -1 : 1);
+    let productQuery = Product.find(query).populate('principalId', 'name code').sort({ [allowedSort[sortBy]]: direction, _id: 1 });
+    if (pagination) productQuery = productQuery.skip(pagination.offset).limit(pagination.pageSize);
+    const [products, principals, total, allCount, inactiveCount] = await Promise.all([
+      productQuery,
       Principal.find({ companyId: req.companyId }).select('name code').sort({ name: 1 }),
+      pagination ? Product.countDocuments(query) : Promise.resolve(null),
+      pagination ? Product.countDocuments({ companyId: req.companyId }) : Promise.resolve(null),
+      pagination ? Product.countDocuments({ companyId: req.companyId, isActive: false }) : Promise.resolve(null),
     ]);
 
-    res.json({ products, principals });
+    res.json({ products, principals, ...(pagination ? {
+      pagination: paginationMeta(pagination, total),
+      stats: { totalCount: allCount, activeCount: allCount - inactiveCount, inactiveCount, principalsCount: principals.length },
+    } : {}) });
   } catch (err) {
     next(err);
   }
@@ -222,6 +244,7 @@ router.post('/', async (req, res, next) => {
       principalId: cleanOptionalId(req.body.principalId),
     };
     const created = await Product.create(body);
+    await recordOpeningStock(created, req.companyId);
     const product = await Product.findById(created._id).populate('principalId', 'name code');
     res.status(201).json({ product });
   } catch (err) {
@@ -233,6 +256,14 @@ router.post('/', async (req, res, next) => {
 router.put('/:id', async (req, res, next) => {
   try {
     const { companyId: _ignore, ...raw } = req.body;
+    const current = await Product.findOne({ _id: req.params.id, companyId: req.companyId });
+    if (!current) return res.status(404).json({ message: 'Product not found' });
+    if ((raw.stockQty !== undefined && Number(raw.stockQty) !== Number(current.stockQty || 0)) ||
+        (raw.stockTracked !== undefined && raw.stockTracked !== current.stockTracked)) {
+      return res.status(409).json({ message: 'Use a stock adjustment or stock inward to change inventory.' });
+    }
+    delete raw.stockQty;
+    delete raw.stockTracked;
     const safeBody = {
       ...raw,
       principalId: raw.principalId !== undefined ? cleanOptionalId(raw.principalId) : undefined,
@@ -257,11 +288,14 @@ router.put('/:id', async (req, res, next) => {
 // DELETE /api/products/:id
 router.delete('/:id', async (req, res, next) => {
   try {
-    const deleted = await Product.findOneAndDelete({ _id: req.params.id, companyId: req.companyId });
+    const deleted = await Product.findOneAndUpdate(
+      { _id: req.params.id, companyId: req.companyId },
+      { $set: { isActive: false } }, { new: true, runValidators: true }
+    );
     if (!deleted) {
       return res.status(404).json({ message: 'Product not found' });
     }
-    res.json({ message: 'Product deleted successfully' });
+    res.json({ message: 'Product archived successfully' });
   } catch (err) {
     next(err);
   }

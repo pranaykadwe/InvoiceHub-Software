@@ -1,3 +1,4 @@
+import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
 
 export const plans = Object.freeze({
@@ -21,4 +22,4 @@ const schema = new mongoose.Schema({
   receipt: String,
 }, { timestamps: true });
 schema.index({ companyId: 1, status: 1, startsAt: -1, endsAt: 1 });
-export default mongoose.model('PlanPayment', schema);
+export default defineModel('PlanPayment', schema);

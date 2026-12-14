@@ -1,3 +1,4 @@
+import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
 
 const salesOrderItemSchema = new mongoose.Schema(
@@ -42,4 +43,4 @@ const salesOrderSchema = new mongoose.Schema(
 
 salesOrderSchema.index({ companyId: 1, orderNumber: 1 }, { unique: true });
 
-export default mongoose.model('SalesOrder', salesOrderSchema);
+export default defineModel('SalesOrder', salesOrderSchema);
