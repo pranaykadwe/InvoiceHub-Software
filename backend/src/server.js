@@ -36,6 +36,14 @@ const allowedOrigins = process.env.FRONTEND_URL
       .filter(Boolean)
   : hosted() ? [] : ['http://localhost:5173', 'http://127.0.0.1:5173'];
 
+// Preview URLs change on every deployment. Only trust this deployment's
+// Vercel-provided hostnames in addition to explicitly configured origins.
+if (process.env.VERCEL_ENV === 'preview') {
+  for (const host of [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL]) {
+    if (host && /^[a-z0-9-]+\.vercel\.app$/i.test(host)) allowedOrigins.push('https://' + host);
+  }
+}
+
 app.use(
   cors({
     origin: (origin, callback) => {
@@ -49,6 +57,14 @@ app.use(
     allowedHeaders: ['Content-Type', 'Authorization', 'x-company-id'],
   })
 );
+if (process.env.VERCEL_ENV === 'preview' && !process.env.DATABASE_URL) {
+  app.use('/api', (_req, res) => res.status(503).json({
+    ok: false,
+    code: 'STAGING_DATABASE_PENDING',
+    message: 'The staging database is not connected yet. Sign-in is temporarily unavailable.',
+  }));
+}
+
 app.use('/api/billing/webhook', express.raw({ type: 'application/json', limit: '256kb' }));
 app.use(express.json({ limit: '5mb' }));
 

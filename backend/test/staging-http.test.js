@@ -25,6 +25,8 @@ test('staging HTTP health, explicit CORS and preview write gate', async t => {
   assert.equal((await database().query('SELECT count(*)::int n FROM invoicehub.users')).rows[0].n > 0,true);
   await assert.rejects(database().query('DELETE FROM invoicehub.invoices WHERE false'), {code:'42501'});
   await assert.rejects(database().query('CREATE TABLE invoicehub.forbidden(id text)'), {code:'42501'});
+  process.env.VERCEL_ENV='preview';
+  process.env.VERCEL_URL='test-unique.vercel.app';
   process.env.VERCEL='1'; process.env.NODE_ENV='production';
   process.env.JWT_SECRET='test-only-secret-that-is-long-enough-123456';
   process.env.FRONTEND_URL='https://staging.example.test';
@@ -36,6 +38,10 @@ test('staging HTTP health, explicit CORS and preview write gate', async t => {
   const health=await fetch(base+'/api/health',{headers:{Origin:'https://staging.example.test'}});
   assert.equal(health.status,200); assert.equal((await health.json()).database,'postgresql');
   assert.equal(health.headers.get('access-control-allow-origin'),'https://staging.example.test');
+  const unique=await fetch(base+'/api/health',{headers:{Origin:'https://test-unique.vercel.app'}});
+  assert.equal(unique.headers.get('access-control-allow-origin'),'https://test-unique.vercel.app');
+  const other=await fetch(base+'/api/health',{headers:{Origin:'https://other.vercel.app'}});
+  assert.equal(other.status,403);
   const preflight=await fetch(base+'/api/products',{method:'OPTIONS',headers:{Origin:'https://staging.example.test','Access-Control-Request-Method':'POST','Access-Control-Request-Headers':'authorization,content-type,x-company-id'}});
   assert.equal(preflight.status,204); assert.equal(preflight.headers.get('access-control-allow-origin'),'https://staging.example.test');
   const blocked=await fetch(base+'/api/products',{headers:{Origin:'https://unapproved.example.test'}});
