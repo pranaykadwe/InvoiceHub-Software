@@ -2,15 +2,16 @@ export const hosted = () => process.env.NODE_ENV === 'production' || Boolean(pro
 
 export function hostedErrors(env = process.env) {
   const errors = [];
+  const expectedRole = env.MIGRATION_PREVIEW === 'true' ? 'invoicehub_preview' : 'invoicehub_api';
   try {
     const url = new URL(env.DATABASE_URL);
     if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || url.pathname.length < 2 ||
-        !url.password || !/^invoicehub_api(?:\.[a-z0-9]+)?$/.test(url.username) ||
+        !url.password || url.username.split('.')[0] !== expectedRole || !/^invoicehub_(api|preview)(?:\.[a-z0-9]+)?$/.test(url.username) ||
         url.searchParams.get('sslmode') !== 'verify-full' ||
         [...url.searchParams].some(([key]) => key !== 'sslmode') ||
         url.searchParams.getAll('sslmode').length !== 1 || env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw new Error();
   } catch {
-    errors.push('DATABASE_URL must use the invoicehub_api login, a password, a database name and only ?sslmode=verify-full.');
+    errors.push('DATABASE_URL must use the ' + expectedRole + ' login, a password, a database name and only ?sslmode=verify-full.');
   }
   if (env.DATABASE_CA_PEM && !env.DATABASE_CA_PEM.includes('BEGIN CERTIFICATE')) {
     errors.push('DATABASE_CA_PEM must be the public database CA certificate.');

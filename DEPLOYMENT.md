@@ -22,10 +22,10 @@ The GitHub workflow runs tests, builds the frontend and checks the three lockfil
 
 ## 2. Prepare the database separately
 
-1. Test in a separate staging project first. Obtain and verify a restorable backup before changing the shared database. Pause source writes and incoming billing webhooks before the final data comparison. Check `README.md` for the Atlas verification process. Stop on any mismatch.
-2. Use a private operator shell with a verified TLS connection as the schema owner, through a direct or session connection. Run `npm run db:check --prefix backend`. On the reviewed database, migrations 1 and 2 matched and only `202612120003_stock_inward_reversal.sql` was pending. It adds nullable reversal time and actor fields to stock receipts. Stop if the migration list differs.
-3. With authorization, run `npm run db:migrate --prefix backend` and repeat the check. Expect three matches. Review counts and old receipt values. Never run seed on a shared target.
-4. With authorization, run [runtime-role.sql](supabase/ops/runtime-role.sql) once as the operator. It creates a dedicated login without a password. Set a new random password separately using a secure administrator tool such as the interactive psql command `\password invoicehub_api`. Keep schema-owner credentials off Vercel. The role has backend-wide business table permissions. The API enforces company boundaries. Do not expose this role to browsers or grant it to Supabase client roles.
+1. Use an isolated test database for write tests. If staging reads the existing database, restrict deployment access and use only the dedicated preview role. Obtain and verify a restorable backup before changing the shared database. Pause source writes and incoming billing webhooks before the final data comparison. Check `README.md` for the Atlas verification process. Stop on any mismatch.
+2. Use a private operator shell with a verified TLS connection as the schema owner, through a direct or session connection. Run `npm run db:check --prefix backend`. Expect three matching migrations on an initialized database. Stop on an unknown migration or a checksum mismatch.
+3. For pending migrations only, with authorization, run `npm run db:migrate --prefix backend` and repeat the check. Expect three matches. Review counts and old receipt values. Never run seed on a shared target.
+4. For a new read-only deployment, apply [preview-role.sql](supabase/ops/preview-role.sql) once as the operator and set a strong random password privately for invoicehub_preview. This login can read the business tables, has no write privileges and cannot read OTP records or execute the billing counter function. For a separately approved writer use [runtime-role.sql](supabase/ops/runtime-role.sql) and a different password for invoicehub_api. Both roles depend on Express for company authorization. Keep owner credentials off Vercel and database credentials out of browsers. Never enable builds from untrusted branches in a project with shared database access.
 5. Reconcile legacy stock ledger exceptions and confirm the starting invoice allowance policy before activating a paid plan. No plan is activated by these scripts. Decide which administrators should retain access. Hosted deployments reject the seeded demo administrator. Rotate previously shared passwords and update private operator connections.
 
 ## 3. Configure Vercel
@@ -37,16 +37,16 @@ Set the following per environment, keeping Preview and Production separate.
 | Setting | Value |
 | --- | --- |
 | NODE_ENV | production |
-| DATABASE_URL | Server-only transaction pooler URI using the dedicated role, port 6543, database postgres and only the query parameter `sslmode=verify-full`. For the shared pooler the username is `invoicehub_api.PROJECT_REF`. URL-encode the password. |
+| DATABASE_URL | Server-only transaction pooler URI using the dedicated role, port 6543, database postgres and only the query parameter `sslmode=verify-full`. For the shared pooler use `invoicehub_preview.PROJECT_REF` for read-only mode and `invoicehub_api.PROJECT_REF` for a writer. URL-encode the password. |
 | DATABASE_CA_PEM | Public CA certificate from the database provider when needed for verification. Use the PEM contents, not a Windows file path. |
 | JWT_SECRET | Independent random secret of at least 32 characters. A new key signs out existing sessions. |
 | FRONTEND_URL | Exact HTTPS origin of the app. Comma-separated origins are accepted. No paths or wildcards. |
-| MIGRATION_PREVIEW | `true` for staging and while verifying production. Set `false` only after write cutover approval on production. |
+| MIGRATION_PREVIEW | `true` for staging and while verifying production. Switch the login and mode together for an approved production writer. Vercel Preview always requires true. |
 | ALLOW_TEST_OTP | false |
 | FAST2SMS_API_KEY | Required to register accounts and send phone recovery codes. Email-only recovery is unavailable. |
 | RAZORPAY_WEBHOOK_SECRET | Required to process real subscription events. Keep operator API keys in the offline quote environment. |
 
-Run `npm run config:check --prefix backend` and `npm run db:check --prefix backend` with the intended runtime configuration in a secure shell. Resolve any failures. Confirm the project has access to the intended database and approved origins. Use [Supabase's connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres) and [Vercel's project configuration reference](https://vercel.com/docs/project-configuration/vercel-json).
+Run `npm run config:check --prefix backend` with the intended runtime configuration in a secure shell. Run `npm run db:check --prefix backend` separately as the operator because the preview login cannot read migration history. Resolve any failures. Confirm the project has access to the intended database and approved origins. Use [Supabase's connection guide](https://supabase.com/docs/guides/database/connecting-to-postgres) and [Vercel's project configuration reference](https://vercel.com/docs/project-configuration/vercel-json).
 
 ## 4. Verify and promote
 
