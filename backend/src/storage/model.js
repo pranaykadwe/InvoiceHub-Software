@@ -1,4 +1,4 @@
-import { hosted, readOnlyPreview, showcase } from '../config/hosting.js';
+import { hosted, readOnlyPreview, schemaName } from '../config/hosting.js';
 import mongoose from 'mongoose';
 import { database, transaction } from '../config/postgres.js';
 import { identifier, modelFields, sqlValue } from './fields.js';
@@ -10,7 +10,7 @@ export function defineModel(name, schema) {
   const model = mongoose.model(name, schema, undefined, { autoCreate:false, autoIndex:false });
   const fields = modelFields(model);
   const nameSql = identifier(model.collection.name);
-  const table = () => (showcase() ? 'invoicehub_showcase.' : 'invoicehub.') + nameSql;
+  const table = () => schemaName() + '.' + nameSql;
 
   async function execute(sql, params) {
     try { return await database().query(sql, params); }

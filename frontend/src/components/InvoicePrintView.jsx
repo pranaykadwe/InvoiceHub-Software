@@ -24,7 +24,7 @@ export default function InvoicePrintView({ invoice, company }) {
             }`}
           >
             <FileText className="w-3.5 h-3.5" />
-            A4 Tax Invoice
+            {__INVOICEHUB_DEMO__ ? 'A4 Invoice' : 'A4 Tax Invoice'}
           </button>
           <button
             type="button"
@@ -65,7 +65,7 @@ export default function InvoicePrintView({ invoice, company }) {
             </div>
             <div className="text-right">
               <span className="inline-block px-2.5 py-1 rounded bg-[#7F1D2E]/10 text-[#7F1D2E] font-bold uppercase tracking-wider text-[11px]">
-                Tax Invoice
+                {__INVOICEHUB_DEMO__ ? 'Invoice' : 'Tax Invoice'}
               </span>
               <p className="text-base font-bold text-slate-900 mt-2">{invoice.invoiceNumber}</p>
               <p className="text-slate-600">Date: {formatDate(invoice.invoiceDate)}</p>
@@ -241,7 +241,7 @@ export default function InvoicePrintView({ invoice, company }) {
             <p className="font-bold text-sm uppercase">{company?.name}</p>
             <p>{company?.city} · Ph: {company?.phone}</p>
             <p>GSTIN: {company?.gstin}</p>
-            <p className="font-bold mt-1">TAX INVOICE</p>
+            <p className="font-bold mt-1">{__INVOICEHUB_DEMO__ ? 'INVOICE' : 'TAX INVOICE'}</p>
           </div>
           <div className="py-2 border-b border-dashed border-slate-400 space-y-0.5">
             <div className="flex justify-between">

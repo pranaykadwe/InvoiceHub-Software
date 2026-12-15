@@ -1,4 +1,5 @@
-import { accountEnabled, showcase, viewerEmail } from '../config/hosting.js';
+import { registerCompany, recoverAccount, checkLoginRate } from '../services/demoAccounts.js';
+import { accountEnabled, demo } from '../config/hosting.js';
 import crypto from 'node:crypto';
 import express from 'express';
 import jwt from 'jsonwebtoken';
@@ -9,6 +10,12 @@ import { authenticate } from '../middleware/auth.js';
 import { getJwtSecret } from '../utils/jwtSecret.js';
 
 const router = express.Router();
+router.use((req, res, next) => {
+  if (demo() && /^\/(send-otp|verify-otp|forgot-password)\/?$/i.test(req.path)) {
+    return res.status(400).json({ message: 'Use your invitation or recovery key on this deployment.' });
+  }
+  next();
+});
 
 const normalizePhone = (raw) => String(raw || '').replace(/\D/g, '').slice(-10);
 
@@ -136,7 +143,7 @@ async function handleResetOtpDispatch({ identifier, rawPhone, rawEmail, requeste
 
 const signToken = (user) =>
   jwt.sign(
-    { userId: user._id, companyId: user.companyId, role: user.role, ...(showcase() && { showcase: true }) },
+    { userId: user._id, companyId: user.companyId, role: user.role, ...(demo() && { demo: true, sessionStart: Date.now() }) },
     getJwtSecret(),
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
@@ -147,7 +154,7 @@ const formatUserResponse = async (user) => {
   );
   const companies = await Company.find({ _id: { $in: companyIds }, isActive: true }).sort({ createdAt: 1 });
   return {
-    ...(showcase() && { showcase: true }),
+    ...(demo() && { demo: true }),
     id: user._id,
     name: user.name,
     phone: user.phone || '',
@@ -259,18 +266,13 @@ router.post('/verify-otp', async (req, res, next) => {
 // POST /api/auth/login
 router.post('/login', async (req, res, next) => {
   try {
-    if (showcase()) {
-      if (req.body?.showcase !== true) return res.status(403).json({ message: 'Use the demo workspace.' });
-      const viewer = await User.findOne({ email: viewerEmail }).select('-password');
-      if (!accountEnabled(viewer)) return res.status(503).json({ message: 'Demo unavailable.' });
-      return res.json({ token: signToken(viewer), user: await formatUserResponse(viewer) });
-    }
     const { identifier, email, phone, password } = req.body ?? {};
     const rawId = String(identifier || email || phone || '').trim();
     if (!rawId || !password) {
       return res.status(400).json({ message: 'Phone number or email and password are required' });
     }
 
+    if (demo()) await checkLoginRate(rawId);
     const user = await findUserByIdentifier(rawId);
     if (!accountEnabled(user) || typeof password !== 'string' || !(await user.comparePassword(password))) {
       return res.status(401).json({ message: 'Invalid phone/email or password' });
@@ -287,6 +289,7 @@ router.post('/login', async (req, res, next) => {
 // POST /api/auth/register
 router.post('/register', async (req, res, next) => {
   try {
+    if (demo()) return res.status(201).json(await registerCompany(req.body ?? {}));
     const { name, fullName, phone: rawPhone, email: rawEmail, password, companyName, gstin, stateCode, stateName, otp } =
       req.body ?? {};
     const resolvedName = String(name || fullName || '').trim();
@@ -378,6 +381,7 @@ router.post('/forgot-password', async (req, res, next) => {
 // POST /api/auth/reset-password
 router.post('/reset-password', async (req, res, next) => {
   try {
+    if (demo()) return res.status(200).json(await recoverAccount(req.body ?? {}));
     const { identifier, phone: rawPhone, email: rawEmail, channel: requestedChannel, otp, newPassword, password } =
       req.body ?? {};
     const resolvedPassword = newPassword || password;

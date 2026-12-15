@@ -38,7 +38,7 @@ export default function ProfileBilling({ company }) {
         <Allowance label="Issued today" used={data.usage.today} limit={data.plan.daily} />
         <Allowance label="Issued this month" used={data.usage.month} limit={data.plan.monthly} />
       </div>}
-      {data.canManagePayment ? <div className="mt-5 border-t border-slate-100 pt-4">
+      {!__INVOICEHUB_DEMO__ && (data.canManagePayment ? <div className="mt-5 border-t border-slate-100 pt-4">
         <h3 className="font-semibold text-slate-900">Subscription payments</h3>
         {!data.quotes.length && !data.payments.length && <p className="mt-1 text-sm leading-6 text-slate-600">No subscription payments yet. Choose a plan on the pricing page. Once Foremark confirms your quote, you can pay it here.</p>}
         {data.quotes.map(quote => <div key={quote.id} className="mt-3 flex flex-wrap items-center justify-between gap-3 rounded-lg bg-slate-50 p-4">
@@ -48,7 +48,7 @@ export default function ProfileBilling({ company }) {
         {data.payments.map(p => <div key={p.receipt} className="mt-3 flex flex-wrap justify-between gap-2 border-t border-slate-100 pt-3 text-sm">
           <div><strong>{p.plan} · Paid {displayDate(p.paidAt)}</strong><div className="text-xs text-slate-500">{p.receipt} · {displayDate(p.startsAt)} – {lastDay(p.endsAt)}</div></div><strong>{money.format(p.amountPaise / 100)}</strong>
         </div>)}
-      </div> : <p className="mt-4 text-sm text-slate-600">Your workspace administrator manages subscription payments.</p>}
+      </div> : <p className="mt-4 text-sm text-slate-600">Your workspace administrator manages subscription payments.</p>)}
     </>}
   </section>;
 }

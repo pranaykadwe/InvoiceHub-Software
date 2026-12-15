@@ -1,5 +1,5 @@
 import PDFDocument from 'pdfkit';
-import { showcase } from '../config/hosting.js';
+import { demo } from '../config/hosting.js';
 
 const fmtMoney = (n) =>
   `Rs. ${Number(n || 0).toLocaleString('en-IN', {
@@ -36,7 +36,7 @@ export const streamInvoicePdf = ({ invoice, company, res, download = false }) =>
   // Seller Header
   const sellerName = company?.legalName || company?.tradeName || company?.name || 'Company';
   doc.font('Helvetica-Bold').fontSize(15).fillColor('#111827').text(sellerName, left, 36);
-  doc.font('Helvetica-Bold').fontSize(12).fillColor('#8B1D24').text(showcase() ? 'SAMPLE INVOICE' : 'TAX INVOICE', right - 140, 36, {
+  doc.font('Helvetica-Bold').fontSize(12).fillColor('#8B1D24').text(demo() ? 'INVOICE' : 'TAX INVOICE', right - 140, 36, {
     width: 140,
     align: 'right',
   });

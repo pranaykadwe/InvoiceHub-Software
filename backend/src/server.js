@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { hosted, readOnlyPreview, showcase } from './config/hosting.js';
+import { hosted, readOnlyPreview, demo } from './config/hosting.js';
 import express from 'express';
 import cors from 'cors';
 import { writeRoute } from './storage/writeRoute.js';
@@ -38,7 +38,7 @@ const allowedOrigins = process.env.FRONTEND_URL
 
 // Preview URLs change on every deployment. Only trust this deployment's
 // Vercel-provided hostnames in addition to explicitly configured origins.
-if (process.env.VERCEL_ENV === 'preview') {
+if (process.env.VERCEL_ENV === 'preview' || process.env.VERCEL_ENV === 'production') {
   for (const host of [process.env.VERCEL_URL, process.env.VERCEL_BRANCH_URL]) {
     if (host && /^[a-z0-9-]+\.vercel\.app$/i.test(host)) allowedOrigins.push('https://' + host);
   }
@@ -74,7 +74,7 @@ if (readOnlyPreview()) {
   app.use('/api', (req, res, next) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) ||
         (req.method === 'POST' && req.path === '/auth/login')) return next();
-    res.status(503).json({ message: showcase() ? 'This demo is read-only. No changes were saved.' : 'This migration preview is read-only.' });
+    res.status(503).json({ message: 'This migration preview is read-only.' });
   });
 }
 
@@ -95,7 +95,7 @@ app.get('/api/health', async (req, res, next) => {
       ok: true,
       service: 'InvoiceHub API',
       database: 'postgresql',
-      ...(showcase() && { showcase: true }),
+      ...(demo() && { demo: true }),
     });
   } catch (err) {
     next(err);

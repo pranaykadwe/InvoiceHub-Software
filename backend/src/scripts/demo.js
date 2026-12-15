@@ -17,7 +17,7 @@ import StockLedger from '../models/StockLedger.js';
 import PlanPayment, { plans } from '../models/PlanPayment.js';
 import { InvoiceUsage, usageKey } from '../services/billing.js';
 import { calculateInvoiceTotals, round2 } from '../utils/gstCalculator.js';
-import { viewerEmail } from '../config/hosting.js';
+import { readFile } from 'node:fs/promises';
 
 const catalogue = [
   ['Assam tea 250 g', 12, 105, 5, '0902'], ['Filter coffee 200 g', 12, 145, 5, '0901'],
@@ -31,7 +31,7 @@ const shops = ['Blue Kite Mart', 'Mango Tree Stores', 'Kaveri Pantry', 'Hilltop 
   'Corner Basket', 'Cedar Foods', 'Amber Supermarket', 'The Grain Stop',
   'Sunrise Kirana', 'Lakeview Stores', 'Green Lane Market', 'Starling Retail'];
 
-async function fixtures(now) {
+async function fixtures(now, accounts) {
   const groups = new Map();
   const daysAgo = n => new Date(now.getTime() - n * 86400000);
   function add(Model, fields, date = daysAgo(180)) {
@@ -41,30 +41,31 @@ async function fixtures(now) {
     groups.get(name).push(doc);
     return doc;
   }
-  const companies = ['Deccan Pantry', 'Konkan Provisions'].map((name, i) => add(Company, {
-    name: name + ' (Demo)', tradeName: name, legalName: name + ' • Sample business',
-    address: '12 Sample Market', city: i ? 'Mumbai' : 'Pune', stateCode: '27', stateName: 'Maharashtra',
-    email: 'office' + i + '@invoicehub.example', invoicePrefix: i ? 'KP' : 'DP',
-    invoiceHeaderNote: 'DEMO • Sample invoice', copyLabel: 'DEMO COPY',
-    invoiceFooterNote: 'Fictional records for demonstration only. No payment is due.',
-  }, daysAgo(182 - i)));
-  const viewer = add(User, { name: 'Demo Viewer', email: viewerEmail, role: 'admin',
-    password: bcrypt.hashSync(randomBytes(32).toString('hex'), 10),
-    companyId: companies[0]._id, companies: companies.map(c => c._id) });
-  companies.forEach((company, index) => {
+  const names = ['Sunrise Distributors', 'Konkan Provisions', 'Sahyadri Foods', 'Riverbend Traders'];
+  for (const [index, account] of accounts.entries()) {
+    const name = names[index];
+    const prefix = ['DP', 'KP', 'SF', 'RT'][index];
+    const company = add(Company, {
+      name, tradeName: name, legalName: name, invoicePrefix: prefix,
+      address: '12 Market Road', city: ['Pune','Mumbai','Nagpur','Nashik'][index],
+      stateCode: '27', stateName: 'Maharashtra', email: account.email,
+      copyLabel: 'INVOICE COPY', invoiceFooterNote: 'No payment is due.',
+    }, daysAgo(182));
     const companyId = company._id;
-    const prefix = company.invoicePrefix;
-    const plan = index ? 'Starter' : 'Growth';
+    const viewer = add(User, { name: ['Workspace Administrator','Dev Rao','Asha Roy','Jay Patil'][index],
+      email: account.email, role: 'admin', password: await bcrypt.hash(account.password, 12),
+      companyId, companies: [companyId] });
+    const plan = account.plan;
     const id = (kind, n) => prefix + '-' + kind + '-' + String(n).padStart(3, '0');
     const record = (Model, fields, date) => add(Model, { companyId, ...fields }, date);
-    for (let month = 0; month < 3; month++) {
+    for (let month = 0; plan !== 'Inactive' && month < 3; month++) {
       const startsAt = daysAgo(3 + month * 30);
       record(PlanPayment, { _id: id('sample', month), plan, status: 'paid',
         amountPaise: plans[plan].monthlyPrice * 100, checkoutUrl: 'https://example.invalid/demo',
-        receipt: id('DEMO', 3 - month), paidAt: startsAt, startsAt, endsAt: daysAgo(month * 30 - 27) }, startsAt);
+        receipt: id('DEMO', 3 - month), paidAt: startsAt, startsAt, endsAt: daysAgo(month ? month * 30 - 27 : -90) }, startsAt);
     }
     const routes = ['Central Market', 'Station Road', 'West Park'].map((name, i) => {
-      const van = record(Vehicle, { code: id('V', i+1), vehicleNumber: 'DEMO VAN ' + (i+1),
+      const van = record(Vehicle, { code: id('V', i+1), vehicleNumber: 'VAN ' + (i+1),
         vehicleType: 'Van', driverName: ['Aman', 'Tara', 'Samir'][i], capacityCases: 80 });
       const rep = record(Salesman, { name: ['Riya', 'Kabir', 'Mira'][i], employeeCode: id('S', i+1),
         assignedVehicleId: van._id });
@@ -73,7 +74,7 @@ async function fixtures(now) {
       rep.assignedBeatId = beat._id;
       return { beatId: beat._id, vehicleId: van._id, salesmanId: rep._id };
     });
-    const outlets = shops.slice(0, index ? 6 : 12).map((name, i) => record(Shop, {
+    const outlets = shops.slice(0, [12, 6, 12, 4][index]).map((name, i) => record(Shop, {
       ...routes[i % 3], name: index ? name + ' West' : name, partyCode: id('SH', i+1),
       address: (10+i) + ' Example Road', city: i === 5 ? 'Surat' : company.city,
       stateCode: i === 5 ? '24' : '27', stateName: i === 5 ? 'Gujarat' : 'Maharashtra',
@@ -115,11 +116,11 @@ async function fixtures(now) {
         createdBy: viewer._id, enteredByName: viewer.name }, date);
       items.forEach(item => move(item, delivery, true));
     }
-    suppliers.forEach((s, i) => receive(s, i+1, daysAgo(179), 55));
+    suppliers.forEach((s, i) => receive(s, i+1, daysAgo(179), 65));
     const usage = new Map();
-    const count = index ? 32 : 84;
+    const count = [84, 32, 120, 12][index];
     const ages = Array.from({length: count}, (_, j) => j < 7 ? 0 : j < 30 ? Math.ceil((j-6)/2) :
-      13 + Math.floor((j-30) * 155 / 54)).reverse();
+      13 + Math.floor((j-30) * 155 / Math.max(1, count - 30))).reverse();
     ages.forEach((age, i) => {
       if (i === count - 7) suppliers.forEach((s, k) => receive(s, k+4, daysAgo(0.08), 8));
       const date = new Date(daysAgo(age).getTime() - (count-i) * 60000);
@@ -154,7 +155,7 @@ async function fixtures(now) {
       bill.items.forEach(item => move(item, invoice, false));
       if (amountPaid) record(Payment, { receiptNumber: id('RC', i+1), paymentDate: date,
         shopId: shop._id, invoiceId: invoice._id, amount: amountPaid, mode: ['Cash','UPI','Bank','Cheque'][i % 4],
-        referenceNumber: id('SAMPLE', i+1), recordedBy: viewer._id }, date);
+        referenceNumber: id('REF', i+1), recordedBy: viewer._id }, date);
       const { id: key, day } = usageKey(companyId, date);
       if (!usage.has(key)) usage.set(key, { _id: key, total: 0, days: {} });
       const entry = usage.get(key);
@@ -163,49 +164,65 @@ async function fixtures(now) {
     });
     company.nextInvoiceSeq = 101 + count;
     usage.forEach(entry => add(InvoiceUsage, entry));
-  });
+  }
   for (const documents of groups.values()) for (const doc of documents) {
     await doc.validate();
   }
   return groups;
 }
 
-// Run on one pinned owner connection. Fail on any pre-existing role or schema.
-// The login receives SELECT only on fixture tables, never on the source tables.
-export async function installShowcase(client, password, now = new Date()) {
+export function makeDemoCredentials() {
+  const key = () => randomBytes(18).toString('base64url');
+  const accounts = ['Growth', 'Starter', 'Scale', 'Inactive'].map(plan => ({
+    plan, email: plan === 'Growth' ? 'admin@sunrise.example' : plan.toLowerCase() + '@invoicehub.example', password: key(), recoveryKey: key(),
+  }));
+  const invites = Array.from({ length: 12 }, (_, i) => ({
+    plan: ['Starter', 'Growth', 'Scale'][i % 3], code: key(),
+  }));
+  return { accounts, invites };
+}
+
+export async function installDemo(client, password, credentials, now = new Date()) {
   if (!/^[a-f0-9]{64}$/i.test(password || '')) throw new Error('Expected a fresh 32-byte hex secret');
-  const groups = await fixtures(now);
+  const groups = await fixtures(now, credentials.accounts);
   const salt = randomBytes(16);
   const salted = pbkdf2Sync(password, salt, 4096, 32, 'sha256');
   const hmac = label => createHmac('sha256', salted).update(label).digest();
   const stored = createHash('sha256').update(hmac('Client Key')).digest('base64');
   const verifier = 'SCRAM-SHA-256$4096:' + salt.toString('base64') + '$' + stored + ':' + hmac('Server Key').toString('base64');
   const run = (sql, args) => client.query(sql, args);
+  const read = path => readFile(new URL('../../../supabase/' + path, import.meta.url), 'utf8');
+  const ddl = await Promise.all(['202612120001_invoicehub', '202612120002_invoice_allowance',
+    '202612120003_stock_inward_reversal'].map(file => read('migrations/' + file + '.sql')));
+  const role = (await read('ops/runtime-role.sql')).replace(/^BEGIN;|^COMMIT;|^GRANT SELECT ON invoicehub\.schema_migrations .*$/gm, '');
+  const auth = await read('ops/demo-access.sql');
+  const hash = value => createHash('sha256').update(value).digest('hex');
+  const counts = {};
   await run('BEGIN');
   try {
     await run("SET LOCAL lock_timeout = '3s'");
-    await run('CREATE SCHEMA invoicehub_showcase');
-    await run('REVOKE ALL ON SCHEMA invoicehub_showcase FROM PUBLIC, anon, authenticated, service_role');
-    await run('CREATE ROLE invoicehub_showcase LOGIN NOINHERIT NOCREATEDB NOCREATEROLE');
-    await run("ALTER ROLE invoicehub_showcase PASSWORD '" + verifier + "'");
-    await run('ALTER ROLE invoicehub_showcase SET default_transaction_read_only = on');
-    await run('GRANT USAGE ON SCHEMA invoicehub_showcase TO invoicehub_showcase');
-    const counts = {};
+    // Only namespaced DDL, never SELECT business records. CREATE aborts if another
+    // installation exists. No automatic migration, reset or seeding at runtime.
+    for (const sql of [...ddl, role]) await run(sql.replaceAll('invoicehub', 'invoicehub_demo'));
+    await run("ALTER ROLE invoicehub_demo_api PASSWORD '" + verifier + "'");
+    await run(auth);
     for (const [name, docs] of groups) {
       if (!/^[a-z]+$/.test(name)) throw new Error('Invalid table');
-      const table = 'invoicehub_showcase.' + name;
-      await run('CREATE TABLE ' + table + ' (LIKE invoicehub.' + name + ' INCLUDING CONSTRAINTS INCLUDING INDEXES)');
-      await run('REVOKE ALL ON TABLE ' + table + ' FROM PUBLIC, anon, authenticated, service_role');
+      const table = 'invoicehub_demo.' + name;
       const values = docs.map(doc => doc.toObject({ flattenMaps: true }));
       const result = await run('INSERT INTO ' + table + ' SELECT * FROM jsonb_populate_recordset(NULL::' + table + ', $1)', [JSON.stringify(values)]);
       if (result.rowCount !== values.length) throw new Error('Incomplete fixtures');
       counts[name] = result.rowCount;
-      await run('ALTER TABLE ' + table + ' ENABLE ROW LEVEL SECURITY');
-      await run('GRANT SELECT ON ' + table + ' TO invoicehub_showcase');
-      await run('CREATE POLICY sample_reader ON ' + table + ' FOR SELECT TO invoicehub_showcase USING (true)');
     }
-    const check = await run("SELECT has_schema_privilege('invoicehub_showcase','invoicehub','USAGE') AS exposed");
-    if (check.rows[0].exposed) throw new Error('Reader has access to business schema');
+    for (const [i, user] of groups.get('users').entries()) {
+      await run('INSERT INTO invoicehub_demo.access_keys(user_id, hash) VALUES ($1,$2)',
+        [String(user._id), hash(credentials.accounts[i].recoveryKey)]);
+    }
+    for (const { plan, code } of credentials.invites) {
+      await run('INSERT INTO invoicehub_demo.invitations(hash, plan) VALUES ($1,$2)', [hash(code), plan]);
+    }
+    const check = await run("SELECT has_schema_privilege('invoicehub_demo_api','invoicehub','USAGE') AS exposed");
+    if (check.rows[0].exposed) throw new Error('Demo login has access to business schema');
     await run('COMMIT');
     return counts;
   } catch (error) {

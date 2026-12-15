@@ -162,7 +162,7 @@ export const getCompanyInitials = (name) => {
   return (parts[0][0] + parts[1][0]).toUpperCase();
 };
 
-export default function Sidebar({ activeCompany, showcase, sidebarOpen, collapsed, onToggleCollapse, onClose }) {
+export default function Sidebar({ activeCompany, sidebarOpen, collapsed, onToggleCollapse, onClose }) {
   const location = useLocation();
 
   const [openMenus, setOpenMenus] = useState(() => {
@@ -340,7 +340,7 @@ export default function Sidebar({ activeCompany, showcase, sidebarOpen, collapse
         <div className="bg-white/[0.04] border border-white/10 rounded-xl p-3">
           {!collapsed && (
             <p className="text-[10px] font-semibold uppercase tracking-widest text-slate-400 mb-2">
-              {showcase ? 'DEMO WORKSPACE' : 'LICENSED TO'}
+              {__INVOICEHUB_DEMO__ ? 'WORKSPACE' : 'LICENSED TO'}
             </p>
           )}
           <div className={`flex items-center ${collapsed ? 'justify-center' : 'gap-2.5'}`}>
@@ -353,7 +353,7 @@ export default function Sidebar({ activeCompany, showcase, sidebarOpen, collapse
                   {activeCompany?.name || 'No Company Selected'}
                 </p>
                 <p className="text-[11px] text-slate-400 font-mono truncate mt-0.5">
-                  {showcase ? 'Sample records' : activeCompany?.gstin ? `GSTIN ${activeCompany.gstin}` : 'GSTIN Not Configured'}
+                  {activeCompany?.gstin ? `GSTIN ${activeCompany.gstin}` : __INVOICEHUB_DEMO__ ? activeCompany?.city || activeCompany?.stateName : 'GSTIN Not Configured'}
                 </p>
               </div>
             )}

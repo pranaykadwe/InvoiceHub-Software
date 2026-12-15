@@ -55,9 +55,9 @@ export const AuthProvider = ({ children }) => {
     loadSession();
   }, [loadSession]);
 
-  const login = async (identifier, password, demo = false) => {
+  const login = async (identifier, password) => {
     const clean = String(identifier || '').trim();
-    const { data } = await api.post('/auth/login', demo ? { showcase: true } : {
+    const { data } = await api.post('/auth/login', {
       identifier: clean,
       email: clean,
       phone: clean,

@@ -1,24 +1,24 @@
 import { database, closePostgres } from './postgres.js';
-import { hosted, hostedErrors, readOnlyPreview, showcase } from './hosting.js';
+import { hosted, hostedErrors, readOnlyPreview, demo } from './hosting.js';
 
 export async function connectDB() {
   if (hosted() && hostedErrors().length) throw new Error('Run config:check before starting the hosted API.');
   const db = database();
-  if (showcase()) {
+  if (demo()) {
+    // Never permit the public demo to run as the operator or the business API.
     const { rows: [role] } = await db.query(`
-      SELECT current_user = 'invoicehub_showcase' AND NOT rolsuper AND NOT rolbypassrls
+      SELECT current_user = 'invoicehub_demo_api' AND NOT rolsuper AND NOT rolbypassrls
         AND NOT rolcreatedb AND NOT rolcreaterole AND NOT rolinherit
-        AND NOT has_schema_privilege('invoicehub', 'USAGE, CREATE')
-        AND NOT has_schema_privilege('invoicehub_showcase', 'CREATE')
+        AND NOT has_schema_privilege('invoicehub','USAGE, CREATE')
+        AND NOT has_schema_privilege('invoicehub_demo','CREATE')
         AND NOT EXISTS (SELECT 1 FROM pg_auth_members WHERE member = r.oid)
+        AND has_function_privilege('invoicehub_demo.reserve_invoice(text,timestamptz,integer,integer)', 'EXECUTE')
+        AND has_table_privilege('invoicehub_demo.invoices','INSERT')
         AND NOT EXISTS (
-          SELECT 1 FROM pg_class t
-          WHERE t.relnamespace = 'invoicehub_showcase'::regnamespace AND t.relkind IN ('r','p')
-            AND (NOT t.relrowsecurity OR has_table_privilege(t.oid, 'INSERT, UPDATE, DELETE, TRUNCATE, TRIGGER')
-              OR has_any_column_privilege(t.oid, 'INSERT, UPDATE'))
+          SELECT 1 FROM pg_class t WHERE t.relnamespace = 'invoicehub_demo'::regnamespace
+            AND t.relkind IN ('r','p') AND (NOT t.relrowsecurity OR has_table_privilege(t.oid, 'TRUNCATE, TRIGGER'))
         ) AS safe FROM pg_roles r WHERE rolname = current_user`);
-    if (!role?.safe) throw new Error('Unexpected showcase permissions.');
-    await db.query('SELECT 1 FROM invoicehub_showcase.companies LIMIT 0');
+    if (!role?.safe) throw new Error('Unexpected demonstration database permissions.');
     return;
   }
   if (hosted() || !readOnlyPreview()) {

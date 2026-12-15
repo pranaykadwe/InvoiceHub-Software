@@ -1,21 +1,18 @@
-export const viewerEmail = 'viewer@invoicehub.example';
-
-// A demo session is possible only on a Preview with the isolated fixture role.
-export function showcase(env = process.env) {
-  if (env.VERCEL_ENV !== 'preview' || env.MIGRATION_PREVIEW !== 'true') return false;
-  try { return new URL(env.DATABASE_URL).username.split('.')[0] === 'invoicehub_showcase'; }
-  catch { return false; }
-}
+export const demo = (env = process.env) => env.INVOICEHUB_DEMO === 'true';
+export const schemaName = () => demo() ? 'invoicehub_demo' : 'invoicehub';
 
 export const hosted = () => process.env.NODE_ENV === 'production' || Boolean(process.env.VERCEL_ENV);
 
 export function hostedErrors(env = process.env) {
   const errors = [];
-  const expectedRole = showcase(env) ? 'invoicehub_showcase' : env.MIGRATION_PREVIEW === 'true' ? 'invoicehub_preview' : 'invoicehub_api';
+  if (demo(env) && env.MIGRATION_PREVIEW !== 'false') {
+    errors.push('The isolated demonstration needs its own writable deployment.');
+  }
+  const expectedRole = demo(env) ? 'invoicehub_demo_api' : env.MIGRATION_PREVIEW === 'true' ? 'invoicehub_preview' : 'invoicehub_api';
   try {
     const url = new URL(env.DATABASE_URL);
     if (!['postgres:', 'postgresql:'].includes(url.protocol) || !url.hostname || url.pathname.length < 2 ||
-        !url.password || url.username.split('.')[0] !== expectedRole || !/^invoicehub_(api|preview|showcase)(?:\.[a-z0-9]+)?$/.test(url.username) ||
+        !url.password || url.username.split('.')[0] !== expectedRole || !/^invoicehub_(api|preview|demo_api)(?:\.[a-z0-9]+)?$/.test(url.username) ||
         url.searchParams.get('sslmode') !== 'verify-full' ||
         [...url.searchParams].some(([key]) => key !== 'sslmode') ||
         url.searchParams.getAll('sslmode').length !== 1 || env.NODE_TLS_REJECT_UNAUTHORIZED === '0') throw new Error();
@@ -42,7 +39,7 @@ export function hostedErrors(env = process.env) {
   if (env.NODE_ENV !== 'production') errors.push('NODE_ENV must be production on hosted deployments.');
   if (env.ALLOW_TEST_OTP && env.ALLOW_TEST_OTP !== 'false') errors.push('ALLOW_TEST_OTP must be disabled.');
   if (!['true', 'false'].includes(env.MIGRATION_PREVIEW)) errors.push('Explicitly set MIGRATION_PREVIEW to true or false.');
-  if (env.VERCEL_ENV === 'preview' && env.MIGRATION_PREVIEW !== 'true') errors.push('Vercel previews must be read-only.');
+  if (env.VERCEL_ENV === 'preview' && !demo(env) && env.MIGRATION_PREVIEW !== 'true') errors.push('Vercel previews must be read-only unless isolated demo mode is enabled.');
   return errors;
 }
 

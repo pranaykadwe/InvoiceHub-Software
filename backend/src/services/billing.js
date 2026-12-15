@@ -1,3 +1,4 @@
+import { schemaName } from '../config/hosting.js';
 import { database } from '../config/postgres.js';
 import { defineModel } from '../storage/model.js';
 import mongoose from 'mongoose';
@@ -58,7 +59,7 @@ export async function reserveInvoice(companyId, now = new Date()) {
   const { id, day } = usageKey(companyId, now);
   const field = 'days.' + day;
   const {rows} = await database().query(
-    'SELECT invoicehub.reserve_invoice($1,$2,$3,$4) AS result', [String(companyId),now,plan.daily,plan.monthly]);
+    'SELECT ' + schemaName() + '.reserve_invoice($1,$2,$3,$4) AS result', [String(companyId),now,plan.daily,plan.monthly]);
   if (rows[0].result === 'OK') return { id, field };
   if (rows[0].result === 'PLAN_MONTH_LIMIT') throw blocked('PLAN_MONTH_LIMIT', 'This workspace has reached its monthly invoice limit. Choose a higher allowance or issue the invoice next month.');
   throw blocked('PLAN_DAY_LIMIT', 'This workspace has reached its daily invoice limit. Choose a higher allowance or issue the invoice tomorrow.');

@@ -5,6 +5,8 @@ import AppLayout from './components/AppLayout';
 const LoginPage = lazy(() => import('./pages/LoginPage'));
 const RegisterPage = lazy(() => import('./pages/RegisterPage'));
 const ForgotPasswordPage = lazy(() => import('./pages/ForgotPasswordPage'));
+const DemoRegisterPage = lazy(() => import('./pages/DemoAccountPages').then(m => ({ default: m.DemoRegisterPage })));
+const DemoRecoveryPage = lazy(() => import('./pages/DemoAccountPages').then(m => ({ default: m.DemoRecoveryPage })) );
 const DashboardPage = lazy(() => import('./pages/DashboardPage'));
 const InvoicesPage = lazy(() => import('./pages/InvoicesPage'));
 const NewInvoicePage = lazy(() => import('./pages/NewInvoicePage'));
@@ -75,7 +77,7 @@ export default function App() {
               path="/register"
               element={
                 <PublicOnlyRoute>
-                  <RegisterPage />
+                  {__INVOICEHUB_DEMO__ ? <DemoRegisterPage /> : <RegisterPage />}
                 </PublicOnlyRoute>
               }
             />
@@ -83,7 +85,7 @@ export default function App() {
               path="/forgot-password"
               element={
                 <PublicOnlyRoute>
-                  <ForgotPasswordPage />
+                  {__INVOICEHUB_DEMO__ ? <DemoRecoveryPage /> : <ForgotPasswordPage />}
                 </PublicOnlyRoute>
               }
             />

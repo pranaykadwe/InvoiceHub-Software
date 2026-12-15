@@ -204,7 +204,6 @@ export default function AppLayout() {
       {/* Fixed Dark Left Sidebar (#12161f) */}
       <Sidebar
         activeCompany={activeCompany}
-        showcase={user?.showcase}
         sidebarOpen={sidebarOpen}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
@@ -243,7 +242,7 @@ export default function AppLayout() {
                     {activeCompany?.name || 'Select Company'}
                   </p>
                   <p className="mt-0.5 truncate text-xs text-slate-500">
-                    {user?.showcase ? [activeCompany?.city, activeCompany?.stateName].filter(Boolean).join(', ') : 'GSTIN: ' + (activeCompany?.gstin || 'Not Set')}
+                    {user?.demo ? [activeCompany?.city, activeCompany?.stateName].filter(Boolean).join(', ') : 'GSTIN: ' + (activeCompany?.gstin || 'Not Set')}
                   </p>
                 </div>
                 <ChevronDown className="ml-0.5 h-4 w-4 shrink-0 text-slate-400" />
@@ -296,7 +295,7 @@ export default function AppLayout() {
                                   {comp.name}
                                 </p>
                                 <p className="truncate text-xs text-slate-500">
-                                  {user?.showcase ? comp.city : comp.gstin || 'No GSTIN'}
+                                  {user?.demo ? comp.city : comp.gstin || 'No GSTIN'}
                                 </p>
                               </div>
                             </div>
