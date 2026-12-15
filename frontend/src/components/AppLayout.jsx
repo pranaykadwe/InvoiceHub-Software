@@ -1,5 +1,5 @@
-import { useState, useEffect, useRef, useCallback } from 'react';
-import { Outlet, useNavigate, useLocation } from 'react-router-dom';
+import { useState, useEffect, useLayoutEffect, useRef, useCallback } from 'react';
+import { Outlet, useNavigate, useLocation, useNavigationType } from 'react-router-dom';
 import {
   Search,
   ChevronDown,
@@ -27,6 +27,11 @@ export default function AppLayout() {
   const { user, companies, activeCompany, switchCompany, logout, updateAvatar } = useAuth();
   const navigate = useNavigate();
   const location = useLocation();
+  const navigation = useNavigationType();
+  useLayoutEffect(() => {
+    // Opening a record from a long list should show the document header.
+    if (navigation === 'PUSH' && !location.hash) window.scrollTo(0, 0);
+  }, [navigation, location.pathname, location.hash]);
 
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
@@ -199,6 +204,7 @@ export default function AppLayout() {
       {/* Fixed Dark Left Sidebar (#12161f) */}
       <Sidebar
         activeCompany={activeCompany}
+        showcase={user?.showcase}
         sidebarOpen={sidebarOpen}
         collapsed={sidebarCollapsed}
         onToggleCollapse={() => setSidebarCollapsed((c) => !c)}
@@ -237,7 +243,7 @@ export default function AppLayout() {
                     {activeCompany?.name || 'Select Company'}
                   </p>
                   <p className="mt-0.5 truncate text-xs text-slate-500">
-                    GSTIN: {activeCompany?.gstin || 'Not Set'}
+                    {user?.showcase ? [activeCompany?.city, activeCompany?.stateName].filter(Boolean).join(', ') : 'GSTIN: ' + (activeCompany?.gstin || 'Not Set')}
                   </p>
                 </div>
                 <ChevronDown className="ml-0.5 h-4 w-4 shrink-0 text-slate-400" />
@@ -290,7 +296,7 @@ export default function AppLayout() {
                                   {comp.name}
                                 </p>
                                 <p className="truncate text-xs text-slate-500">
-                                  {comp.gstin || 'No GSTIN'}
+                                  {user?.showcase ? comp.city : comp.gstin || 'No GSTIN'}
                                 </p>
                               </div>
                             </div>
