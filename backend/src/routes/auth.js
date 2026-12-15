@@ -1,4 +1,4 @@
-import { accountEnabled } from '../config/hosting.js';
+import { accountEnabled, showcase, viewerEmail } from '../config/hosting.js';
 import crypto from 'node:crypto';
 import express from 'express';
 import jwt from 'jsonwebtoken';
@@ -136,7 +136,7 @@ async function handleResetOtpDispatch({ identifier, rawPhone, rawEmail, requeste
 
 const signToken = (user) =>
   jwt.sign(
-    { userId: user._id, companyId: user.companyId, role: user.role },
+    { userId: user._id, companyId: user.companyId, role: user.role, ...(showcase() && { showcase: true }) },
     getJwtSecret(),
     { expiresIn: process.env.JWT_EXPIRES_IN || '7d' }
   );
@@ -147,6 +147,7 @@ const formatUserResponse = async (user) => {
   );
   const companies = await Company.find({ _id: { $in: companyIds }, isActive: true }).sort({ createdAt: 1 });
   return {
+    ...(showcase() && { showcase: true }),
     id: user._id,
     name: user.name,
     phone: user.phone || '',
@@ -258,6 +259,12 @@ router.post('/verify-otp', async (req, res, next) => {
 // POST /api/auth/login
 router.post('/login', async (req, res, next) => {
   try {
+    if (showcase()) {
+      if (req.body?.showcase !== true) return res.status(403).json({ message: 'Use the demo workspace.' });
+      const viewer = await User.findOne({ email: viewerEmail }).select('-password');
+      if (!accountEnabled(viewer)) return res.status(503).json({ message: 'Demo unavailable.' });
+      return res.json({ token: signToken(viewer), user: await formatUserResponse(viewer) });
+    }
     const { identifier, email, phone, password } = req.body ?? {};
     const rawId = String(identifier || email || phone || '').trim();
     if (!rawId || !password) {

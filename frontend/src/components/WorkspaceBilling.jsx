@@ -1,6 +1,7 @@
 import { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react';
 import { Link, useLocation } from 'react-router-dom';
 import { ArrowUpRight, CreditCard, LockKeyhole, X } from 'lucide-react';
+import { useAuth } from '../context/AuthContext';
 import api from '../api/client';
 
 const BillingContext = createContext(null);
@@ -41,6 +42,7 @@ function PlanDialog({ notice, onClose }) {
 }
 
 export default function WorkspaceBilling({ companyId, children }) {
+  const { user } = useAuth();
   const { pathname } = useLocation();
   const [data, setData] = useState(null);
   const [error, setError] = useState('');
@@ -94,6 +96,13 @@ export default function WorkspaceBilling({ companyId, children }) {
   }, [isNew, blockTitle, blockMessage, formWasOpen, data]);
   return (
     <BillingContext.Provider value={{ data, error, refresh }}>
+      {user?.showcase && (
+        <aside className="no-print mb-5 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm text-slate-600">
+          <span className="inline-flex items-center gap-2 font-semibold text-[#8B1D24]"><LockKeyhole size={16} />Read-only demo</span>
+          <span>All records are fictional. Changes won’t be saved.</span>
+          <Link to="/invoices" className="ml-auto font-semibold text-slate-800 hover:underline">Browse invoices →</Link>
+        </aside>
+      )}
       {block && pathname !== '/profile' && (
         <aside className="no-print mb-5 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-slate-200 bg-white px-4 py-3 text-sm">
           <span className="flex items-center gap-2 font-medium text-slate-800"><LockKeyhole size={16} className="text-[#8B1D24]" />{block.title}{!data.plan && ' · Read-only workspace'}</span>

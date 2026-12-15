@@ -1,4 +1,4 @@
-import { hosted, readOnlyPreview } from '../config/hosting.js';
+import { hosted, readOnlyPreview, showcase } from '../config/hosting.js';
 import mongoose from 'mongoose';
 import { database, transaction } from '../config/postgres.js';
 import { identifier, modelFields, sqlValue } from './fields.js';
@@ -9,7 +9,8 @@ import { queryBuilder } from './query.js';
 export function defineModel(name, schema) {
   const model = mongoose.model(name, schema, undefined, { autoCreate:false, autoIndex:false });
   const fields = modelFields(model);
-  const table = 'invoicehub.' + identifier(model.collection.name);
+  const nameSql = identifier(model.collection.name);
+  const table = () => (showcase() ? 'invoicehub_showcase.' : 'invoicehub.') + nameSql;
 
   async function execute(sql, params) {
     try { return await database().query(sql, params); }
@@ -35,7 +36,7 @@ export function defineModel(name, schema) {
     // must always respect their field projections (especially user passwords).
     const previewRow = name === 'StockInward' && !hosted() && readOnlyPreview() &&
       !Object.keys(opts.projection || {}).length;
-    let sql = 'SELECT ' + (previewRow ? '*' : b.projection(opts.projection)) + ' FROM ' + table + ' WHERE ' + b.filter(filter) + b.order(opts.sort);
+    let sql = 'SELECT ' + (previewRow ? '*' : b.projection(opts.projection)) + ' FROM ' + table() + ' WHERE ' + b.filter(filter) + b.order(opts.sort);
     if (opts.limit) sql += ' LIMIT ' + b.param(Math.abs(opts.limit));
     if (opts.skip) sql += ' OFFSET ' + b.param(opts.skip);
     if (lock) sql += ' FOR UPDATE';
@@ -45,7 +46,7 @@ export function defineModel(name, schema) {
     const keys = Object.keys(document).filter(k => fields.has(k) && document[k] !== undefined);
     const b = queryBuilder(fields);
     const params = keys.map(k => b.param(sqlValue(document[k], fields.get(k).type)));
-    await execute('INSERT INTO ' + table + ' (' + keys.map(b.column).join(', ') + ') VALUES (' + params.join(', ') + ')', b.values);
+    await execute('INSERT INTO ' + table() + ' (' + keys.map(b.column).join(', ') + ') VALUES (' + params.join(', ') + ')', b.values);
     return { acknowledged:true, insertedId:document._id };
   }
   function changes(row, update, creating) {
@@ -78,7 +79,7 @@ export function defineModel(name, schema) {
     return transaction(async () => {
       if (opts.upsert) {
         if (filter._id == null) throw new Error('Upserts require an explicit primary key');
-        await execute('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [table + '/' + filter._id]);
+        await execute('SELECT pg_advisory_xact_lock(hashtextextended($1,0))', [table() + '/' + filter._id]);
       }
       const rows = await select(filter, { limit:multiple ? 0 : 1, sort:opts.sort }, true);
       if (!rows.length && opts.upsert) {
@@ -94,7 +95,7 @@ export function defineModel(name, schema) {
         if (keys.length) {
           const b = queryBuilder(fields);
           const set = keys.map(k => b.column(k) + '=' + b.param(sqlValue(row[k], fields.get(k).type)));
-          await execute('UPDATE ' + table + ' SET ' + set.join(', ') + ' WHERE "_id"=' + b.param(String(row._id)), b.values);
+          await execute('UPDATE ' + table() + ' SET ' + set.join(', ') + ' WHERE "_id"=' + b.param(String(row._id)), b.values);
         }
         after = row;
       }
@@ -104,8 +105,8 @@ export function defineModel(name, schema) {
   async function remove(filter, one) {
     const b = queryBuilder(fields);
     const predicate = b.filter(filter);
-    const where = one ? '"_id" IN (SELECT "_id" FROM ' + table + ' WHERE ' + predicate + ' LIMIT 1 FOR UPDATE)' : predicate;
-    const {rows} = await execute('DELETE FROM ' + table + ' WHERE ' + where + ' RETURNING *', b.values);
+    const where = one ? '"_id" IN (SELECT "_id" FROM ' + table() + ' WHERE ' + predicate + ' LIMIT 1 FOR UPDATE)' : predicate;
+    const {rows} = await execute('DELETE FROM ' + table() + ' WHERE ' + where + ' RETURNING *', b.values);
     return { acknowledged:true, deletedCount:rows.length, row:rows[0] && decode(rows[0]) };
   }
   Object.assign(model.collection, {
@@ -113,7 +114,7 @@ export function defineModel(name, schema) {
     async findOne(filter,opts) { return (await select(filter,{ ...opts,limit:1 }))[0] ?? null; },
     async countDocuments(filter) {
       const b = queryBuilder(fields);
-      return Number((await execute('SELECT count(*) AS n FROM ' + table + ' WHERE ' + b.filter(filter),b.values)).rows[0].n);
+      return Number((await execute('SELECT count(*) AS n FROM ' + table() + ' WHERE ' + b.filter(filter),b.values)).rows[0].n);
     },
     insertOne:insert,
     insertMany(docs) { return transaction(async () => {
@@ -136,7 +137,7 @@ export function defineModel(name, schema) {
       const key = b.column(group.$group._id.slice(1));
       const outputs = Object.entries(group.$group).filter(([k])=>k !== '_id');
       const sums = outputs.map(([k,s]) => (s.$sum === 1 ? 'count(*)' : 'coalesce(sum(' + b.column(s.$sum.slice(1)) + '),0)') + ' AS ' + identifier(k));
-      const {rows} = await execute('SELECT ' + key + ' AS "_id", ' + sums.join(', ') + ' FROM ' + table + ' WHERE ' + b.filter(match.$match) + ' GROUP BY ' + key,b.values);
+      const {rows} = await execute('SELECT ' + key + ' AS "_id", ' + sums.join(', ') + ' FROM ' + table() + ' WHERE ' + b.filter(match.$match) + ' GROUP BY ' + key,b.values);
       for (const row of rows) for (const [k] of outputs) row[k] = Number(row[k]);
       return rows;
     } }; },

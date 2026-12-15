@@ -1,4 +1,4 @@
-import { accountEnabled } from '../config/hosting.js';
+import { accountEnabled, showcase, viewerEmail } from '../config/hosting.js';
 import { requireActivePlan } from '../services/billing.js';
 import jwt from 'jsonwebtoken';
 import User from '../models/User.js';
@@ -17,8 +17,11 @@ export const authenticate = async (req, res, next) => {
     }
     const decoded = jwt.verify(token, getJwtSecret());
 
+    if (Boolean(decoded.showcase) !== showcase()) {
+      return res.status(401).json({ message: 'Sign in to this workspace again.' });
+    }
     const user = await User.findById(decoded.userId).select('-password');
-    if (!accountEnabled(user)) {
+    if (!accountEnabled(user) || (showcase() && user.email !== viewerEmail)) {
       return res.status(401).json({ message: 'Invalid or inactive user' });
     }
 

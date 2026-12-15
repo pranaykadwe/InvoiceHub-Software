@@ -1,5 +1,33 @@
 # InvoiceHub deployment
 
+## Developer showcase
+
+Use the protected `codex/staging` preview for walkthroughs. Click **Explore demo**.
+The default company is Deccan Pantry (Growth). Switch to Konkan Provisions
+(Starter) to demonstrate company separation. Both companies, plan receipts
+and payments are fictional. Invoice PDFs use **Sample invoice**. The demo is
+a snapshot, so use the full date range when reviewing historical reports.
+
+The showcase requires all three settings at build and runtime:
+- `VERCEL_ENV=preview` (set by Vercel)
+- `MIGRATION_PREVIEW=true`
+- A sensitive Preview-only `DATABASE_URL` using the `invoicehub_showcase` login
+  and the same TLS verification as the API.
+
+Only the boolean demo flag is compiled into the client. The API verifies the
+PostgreSQL role, prevents writes, and binds the demo session to the single
+fictional viewer. The regular account and production login paths are separate.
+Keep the deployment protected. Do not promote this build to production.
+
+For a fresh Supabase project, apply the normal migrations first. From a trusted
+operator process call `installShowcase(connectedPgClient, randomHexSecret)`
+in `backend/src/scripts/showcase.js` once with a dedicated owner connection
+and a new 32-byte random secret encoded as hex. The transaction creates
+`invoicehub_showcase` with an isolated reader, copies table definitions only
+and inserts synthetic rows. Existing roles or schemas abort the installation.
+Store only the restricted reader URL in Preview. Never run the local seed or
+clear a business schema to reset this demo. Test with `npm test` before deploying.
+
 ## Release boundary
 
 This repository builds the React frontend and the Express API together. The build never migrates or seeds a database. A release candidate is ready to promote only when the database, account, provider and traffic checks below pass.

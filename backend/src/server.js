@@ -1,5 +1,5 @@
 import 'dotenv/config';
-import { hosted, readOnlyPreview } from './config/hosting.js';
+import { hosted, readOnlyPreview, showcase } from './config/hosting.js';
 import express from 'express';
 import cors from 'cors';
 import { writeRoute } from './storage/writeRoute.js';
@@ -74,7 +74,7 @@ if (readOnlyPreview()) {
   app.use('/api', (req, res, next) => {
     if (['GET', 'HEAD', 'OPTIONS'].includes(req.method) ||
         (req.method === 'POST' && req.path === '/auth/login')) return next();
-    res.status(503).json({ message: 'This migration preview is read-only.' });
+    res.status(503).json({ message: showcase() ? 'This demo is read-only. No changes were saved.' : 'This migration preview is read-only.' });
   });
 }
 
@@ -95,6 +95,7 @@ app.get('/api/health', async (req, res, next) => {
       ok: true,
       service: 'InvoiceHub API',
       database: 'postgresql',
+      ...(showcase() && { showcase: true }),
     });
   } catch (err) {
     next(err);
