@@ -8,7 +8,10 @@ The default company is Deccan Pantry (Growth). Switch to Konkan Provisions
 and payments are fictional. Invoice PDFs use **Sample invoice**. The demo is
 a snapshot, so use the full date range when reviewing historical reports.
 
-The showcase requires all three settings at build and runtime:
+The staging API runs in Tokyo (Vercel hnd1) alongside the Supabase pooler.
+Review the region before deploying against a different database.
+
+The showcase requires all three settings at build and runtime.
 - `VERCEL_ENV=preview` (set by Vercel)
 - `MIGRATION_PREVIEW=true`
 - A sensitive Preview-only `DATABASE_URL` using the `invoicehub_showcase` login
